@@ -97,8 +97,6 @@ try {
       bodyBg: getComputedStyle(document.body).backgroundColor,
       deskBg: desk ? getComputedStyle(desk).backgroundColor : '',
       katex: document.querySelectorAll('.katex').length,
-      anton: document.fonts.check('16px Anton'),
-      fontStatus: document.fonts.status,
       fontFaces: document.fonts.size,
       overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
       width: window.innerWidth,
@@ -108,8 +106,26 @@ try {
   const bgOk = [web.posterBg, web.bodyBg, web.deskBg].includes('rgb(31, 95, 99)');
   check('bundled CSS applied (Warm Paper poster on Night Teal desk)', web.posterBg === 'rgb(241, 235, 221)' && bgOk, `${web.posterBg} / ${web.bodyBg}`);
   check('KaTeX formulas rendered on the desk', web.katex > 0, `${web.katex} formulas`);
-  check('bundled Anton font loaded', web.anton && web.fontStatus === 'loaded', `faces=${web.fontFaces}`);
   check('no horizontal overflow at window width', !web.overflowX, `innerWidth=${web.width}`);
+  const fonts = await page.evaluate(async () => {
+    try {
+      const anton = await document.fonts.load('16px Anton', 'MATH MASTERY');
+      const nunito = await document.fonts.load('700 16px Nunito', 'Tables 1-20');
+      const title = document.querySelector('.brand-title');
+      return {
+        anton: anton.filter((face) => face.status === 'loaded').length,
+        nunito: nunito.filter((face) => face.status === 'loaded').length,
+        cssFamily: title ? getComputedStyle(title).fontFamily : '',
+      };
+    } catch (error) {
+      return { error: String(error) };
+    }
+  });
+  check(
+    'bundled Anton + Nunito fonts load under the CSP',
+    fonts.anton > 0 && fonts.nunito > 0 && /Anton/.test(fonts.cssFamily ?? ''),
+    `anton=${fonts.anton} nunito=${fonts.nunito} css=${String(fonts.cssFamily ?? fonts.error).slice(0, 46)}`,
+  );
   const preErrors = [...errors];
   check('no console or page errors during load', preErrors.length === 0, preErrors.slice(0, 3).join(' | '));
 
