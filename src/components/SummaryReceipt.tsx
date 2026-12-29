@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import type { PartId } from '../curriculum/types';
+import { playVictory } from '../audio/sfx';
 import { PARTS } from '../curriculum/topics';
 import { formatClock } from '../engine/gameUtils';
 import type { ProgressOverview } from '../engine/types';
@@ -39,6 +41,11 @@ function accentColor(accent: string): string {
 }
 
 export function SummaryReceipt({ summary, onExit, onPlayAgain }: SummaryReceiptProps) {
+  // Gold wax-seal press + short completion chord when the receipt lands.
+  useEffect(() => {
+    playVictory();
+  }, []);
+
   const accuracy = summary.mainAnswered === 0 ? 0 : Math.round((summary.mainCorrect / summary.mainAnswered) * 100);
   const hadMisses = summary.missedCount > 0;
   const sessionLabel =

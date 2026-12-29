@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { playCorrect, playDeal, playLap, playMiss } from '../audio/sfx';
 import { getCard } from '../curriculum/index';
 import { PART_BY_ID, TOPIC_BY_ID } from '../curriculum/topics';
 import { REQUEUE_TURNS } from '../curriculum/types';
@@ -17,6 +18,7 @@ import { GameView } from './GameCards';
 import { ClockIcon } from './Icons';
 import { Tex } from './Math';
 import { SummaryReceipt, type SessionSummary } from './SummaryReceipt';
+import { SoundToggle } from './SoundToggle';
 
 interface SessionViewProps {
   engine: MathEngine;
@@ -109,8 +111,10 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
   const [turnRemaining, setTurnRemaining] = useState(20);
   const [turnExpired, setTurnExpired] = useState(false);
   const [planInfo, setPlanInfo] = useState<SessionPlan | null>(null);
+  const [combo, setCombo] = useState(0);
 
   const statsRef = useRef<StatsState>({ ...EMPTY_STATS });
+  const comboRef = useRef(0);
   const startedAtRef = useRef<number>(Date.now());
   const shownAtRef = useRef<number>(0);
   const answeringRef = useRef(false);
@@ -133,6 +137,8 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
         const items: QueueItem[] = plan.cards.map((c) => ({ cardId: c.cardId, phase: 'main', firstEncounter: true }));
         startedAtRef.current = Date.now();
         lapStartedRef.current = false;
+        comboRef.current = 0;
+        setCombo(0);
         statsRef.current = { ...EMPTY_STATS, mainTotal: items.length };
         setStats(snapshot(statsRef.current));
         setPlanInfo(plan);
@@ -181,6 +187,38 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
     }, 150);
     return () => window.clearInterval(id);
   }, [stage, feedback, attempt, displayCard]);
+
+  // --- Soft paper flick when a fresh card lands (skipped on the silent first paint). ---
+  useEffect(() => {
+    if (stage === 'playing' && !feedback && displayCard && attempt > 1) playDeal();
+  }, [attempt, stage, feedback, displayCard]);
+
+  // --- Victory Lap intro thump. ---------------------------------------------------
+  useEffect(() => {
+    if (stage === 'lapIntro') playLap();
+  }, [stage]);
+
+  // --- Keyboard: Enter/Space advances feedback, Esc returns to the desk. -----------
+  useEffect(() => {
+    if (stage !== 'playing' && stage !== 'lapIntro') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onExit();
+        return;
+      }
+      if (!feedback || submitting) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        const tag = (event.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'A' || tag === 'TEXTAREA') return;
+        event.preventDefault();
+        advanceRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stage, feedback, submitting, onExit]);
 
   const finishSession = useCallback(async () => {
     const s = snapshot(statsRef.current);
@@ -254,6 +292,15 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
       const responseMs = Math.max(1, Math.round(performance.now() - shownAtRef.current));
       try {
         const result = await engine.submitAnswer(card.id, correct, responseMs);
+        if (correct) {
+          comboRef.current += 1;
+          setCombo(comboRef.current);
+          playCorrect(comboRef.current);
+        } else {
+          comboRef.current = 0;
+          setCombo(0);
+          playMiss();
+        }
         const s = statsRef.current;
         s.totalAnswers += 1;
         if (!correct) {
@@ -295,6 +342,8 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
     const missed = statsRef.current.missedIds;
     const items: QueueItem[] = missed.map((cardId) => ({ cardId, phase: 'lap', firstEncounter: false }));
     lapStartedRef.current = true;
+    comboRef.current = 0;
+    setCombo(0);
     statsRef.current = { ...statsRef.current, lapTotal: items.length };
     setStats(snapshot(statsRef.current));
     setQueue(items);
@@ -380,6 +429,7 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
           </span>
         </div>
       </div>
+      <SoundToggle />
       <div className="session-clock" title="Session time">
         <ClockIcon size={20} />
         <span>
@@ -503,6 +553,11 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
                 <div className={`big-stamp ${feedback.correct ? 'is-correct' : 'is-miss'}`} data-testid="result-stamp">
                   {feedback.correct ? 'CORRECT!' : 'MISS'}
                 </div>
+                {feedback.correct && combo >= 2 ? (
+                  <div className="combo-pop" data-testid="combo-pop">
+                    {combo} IN A ROW
+                  </div>
+                ) : null}
                 <div className="feedback-answer">
                   <div className="feedback-caption">{feedback.correct ? 'NAILED IT' : 'EXACT ANSWER + SHORTCUT'}</div>
                   {answerIsPlain ? (

@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { playPlace } from '../audio/sfx';
 import type { BlitzChoiceCard, BlitzPadCard, Card, ForgeCard, SlicerCard } from '../curriculum/types';
 import { shuffledTiles } from '../engine/gameUtils';
 import { Diagram } from './Diagrams';
@@ -10,9 +11,34 @@ export interface GameViewProps {
   onAnswer: (correct: boolean) => void;
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable === true;
+}
+
+/** Number keys 1–4 (or A–D) pick an answer tile or bucket. */
+function useNumberKeys(count: number, onPick: (index: number) => void, enabled: boolean): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (isTypingTarget(event.target)) return;
+      const digit = /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : -1;
+      const letter = /^[a-dA-D]$/.test(event.key) ? event.key.toLowerCase().charCodeAt(0) - 97 : -1;
+      const index = digit !== -1 ? digit : letter;
+      if (index < 0 || index >= count) return;
+      event.preventDefault();
+      onPick(index);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [count, onPick, enabled]);
+}
+
 function BlitzPadView({ card, disabled, onAnswer }: GameViewProps & { card: BlitzPadCard }) {
   const [value, setValue] = useState('');
   const submittedRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const submit = () => {
     if (disabled || submittedRef.current) return;
@@ -28,6 +54,7 @@ function BlitzPadView({ card, disabled, onAnswer }: GameViewProps & { card: Blit
 
   const press = (key: string) => {
     if (disabled) return;
+    if (key !== 'C' && key !== 'BS') playPlace();
     setValue((v) => {
       if (key === 'C') return '';
       if (key === 'BS') return v.slice(0, -1);
@@ -41,6 +68,38 @@ function BlitzPadView({ card, disabled, onAnswer }: GameViewProps & { card: Blit
     });
   };
 
+  // Physical keyboard: 0–9, '.', '-', Backspace, Delete/Clear, Enter/Space = stamp, Esc = blur.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (disabled || event.altKey || event.ctrlKey || event.metaKey) return;
+      const rating = document.activeElement === inputRef.current;
+      if (event.key === 'Escape') {
+        inputRef.current?.blur();
+        return;
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        const tag = (event.target as HTMLElement | null)?.tagName;
+        if (event.key === ' ' && (tag === 'BUTTON' || rating)) return;
+        event.preventDefault();
+        submit();
+        return;
+      }
+      if (isTypingTarget(event.target)) return;
+      if (/^[0-9]$/.test(event.key) || event.key === '.' || event.key === '-') {
+        event.preventDefault();
+        press(event.key);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        press('BS');
+      } else if (event.key === 'Delete') {
+        event.preventDefault();
+        press('C');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   return (
     <>
       <div className="prompt-block">
@@ -49,6 +108,7 @@ function BlitzPadView({ card, disabled, onAnswer }: GameViewProps & { card: Blit
       <div className="answer-zone pad-zone">
         <div className="pad-readout-row">
           <input
+            ref={inputRef}
             data-testid="answer-input"
             className="pad-readout"
             value={value}
@@ -116,6 +176,8 @@ function BlitzChoiceView({ card, disabled, onAnswer }: GameViewProps & { card: B
     onAnswer(index === card.answerIndex);
   };
 
+  useNumberKeys(card.choices.length, choose, !disabled && picked === null);
+
   return (
     <>
       <div className="prompt-block">
@@ -150,7 +212,8 @@ function ForgeView({ card, disabled, onAnswer }: GameViewProps & { card: ForgeCa
   const slotCount = card.slots.length;
 
   const place = (tile: string) => {
-    if (disabled || outcome !== null) return;
+    if (disabled || outcome !== null || filled.includes(tile)) return;
+    playPlace();
     let target = active;
     if (filled[target] !== null) {
       const empty = filled.findIndex((v) => v === null);
@@ -177,6 +240,15 @@ function ForgeView({ card, disabled, onAnswer }: GameViewProps & { card: ForgeCa
       setFilled(next);
     }
   };
+
+  useNumberKeys(
+    tiles.length,
+    (index) => {
+      const tile = tiles[index];
+      if (tile !== undefined) place(tile);
+    },
+    !disabled && outcome === null,
+  );
 
   const wrong = outcome === false;
 
@@ -222,7 +294,7 @@ function ForgeView({ card, disabled, onAnswer }: GameViewProps & { card: ForgeCa
               data-testid={`forge-tile-${i}`}
               data-tile-index={i}
               data-latex={tile}
-              disabled={disabled || outcome !== null}
+              disabled={disabled || outcome !== null || filled.includes(tile)}
               onClick={() => place(tile)}
             >
               <Tex latex={tile} className="forge-tile-math" />
@@ -245,6 +317,8 @@ function SlicerView({ card, disabled, onAnswer }: GameViewProps & { card: Slicer
     setPicked(index);
     onAnswer(index === card.answerIndex);
   };
+
+  useNumberKeys(count, pick, !disabled && picked === null);
 
   return (
     <>

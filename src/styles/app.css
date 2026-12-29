@@ -3032,3 +3032,279 @@ button {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Sound toggle + tactile micro-animations (audit polish) ---------- */
+.desk-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.sound-toggle {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.sound-toggle[aria-pressed='true'] {
+  background: var(--moon-cream);
+  box-shadow: 1px 1px 0 var(--deep-ink);
+}
+
+/* Card deal-in bounce */
+.game-card {
+  animation: deal-in 0.3s var(--spring) both;
+}
+
+@keyframes deal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px) rotate(-1.6deg) scale(0.96);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(3px) rotate(0.5deg) scale(1.012);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Rubber GOOD ink-stamp slam (slightly different rhythm from the MISS slam) */
+.big-stamp.is-correct {
+  animation: good-slam 0.3s var(--spring) both;
+}
+
+@keyframes good-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.95) rotate(-11deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.92) rotate(2deg);
+  }
+  80% {
+    transform: scale(1.06) rotate(-5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+
+/* Streak badge pop next to the CORRECT stamp */
+.combo-pop {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 5px 10px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  color: var(--deep-ink);
+  background: var(--gold);
+  border: 2.5px solid var(--deep-ink);
+  border-radius: 8px;
+  box-shadow: 2px 2px 0 var(--deep-ink);
+  transform: rotate(3deg);
+  animation: badge-pop 0.28s var(--spring) both;
+}
+
+@keyframes badge-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-12deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.18) rotate(5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(3deg);
+  }
+}
+
+/* Wrong-tile recoil shake */
+.choice-tile.is-wrong,
+.bucket-btn.is-wrong,
+.forge-slot.is-wrong {
+  animation: tile-shake 0.3s ease;
+}
+
+/* Victory Lap gold wax-seal press on the receipt stamp */
+.receipt-stamp {
+  animation: seal-press 0.52s var(--spring) both;
+}
+
+@keyframes seal-press {
+  0% {
+    opacity: 0;
+    transform: scale(2.1) rotate(12deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.88) rotate(-6deg);
+  }
+  76% {
+    transform: scale(1.06) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+
+/* ---------- Phone gameplay fit (390×844) ---------- */
+@media (max-width: 760px) {
+  .desk-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    gap: 6px;
+  }
+
+  .desk-actions .ref-trigger {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .sound-toggle {
+    min-width: 46px;
+    min-height: 46px;
+    padding: 9px 10px;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .sound-toggle .sound-label {
+    display: none;
+  }
+
+  .sound-toggle svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .session-screen {
+    min-height: 100dvh;
+    padding: 7px 9px 8px;
+  }
+
+  .session-top {
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+
+  .session-top .sound-toggle {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 9px;
+    border-width: 2.5px;
+  }
+
+  .session-main {
+    gap: 5px;
+  }
+
+  .game-card {
+    padding: 10px 10px 12px;
+  }
+
+  .prompt-block {
+    padding: 3px 2px 8px;
+  }
+
+  .prompt-math--blitz {
+    font-size: clamp(26px, 8vw, 36px);
+  }
+
+  .pad-zone {
+    gap: 7px;
+  }
+
+  .pad-readout {
+    height: 46px;
+    font-size: 28px;
+  }
+
+  .keypad {
+    max-width: 264px;
+    gap: 5px;
+  }
+
+  .key-btn {
+    min-height: 44px;
+    font-size: 18px;
+  }
+
+  .stamp-answer-btn {
+    min-height: 46px;
+    padding: 8px 20px;
+    font-size: 17px;
+  }
+
+  .choice-zone {
+    gap: 7px;
+  }
+
+  .choice-tile {
+    min-height: 56px;
+  }
+
+  .diagram-svg {
+    max-height: 118px;
+  }
+
+  .bucket-btn {
+    min-height: 48px;
+  }
+
+  .forge-formula {
+    min-height: 56px;
+    padding: 8px 6px;
+  }
+
+  .forge-tile {
+    min-height: 46px;
+    padding: 4px 9px;
+  }
+
+  .feedback {
+    gap: 6px;
+  }
+
+  .feedback-hero {
+    gap: 6px 10px;
+  }
+
+  .big-stamp {
+    padding: 6px 13px 4px;
+    font-size: 38px;
+  }
+
+  .feedback-answer-math {
+    max-height: 78px;
+    font-size: 21px;
+  }
+
+  .feedback-shortcut {
+    font-size: 13px;
+    padding: 6px 9px;
+  }
+
+  .feedback-next {
+    min-height: 46px;
+  }
+
+  .session-tip {
+    display: none;
+  }
+
+  .combo-pop {
+    font-size: 13px;
+    padding: 4px 8px;
+  }
+}

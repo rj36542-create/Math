@@ -560,6 +560,42 @@ async function main(): Promise<void> {
     await assertNoHorizontalOverflow(mobile, 'mobile reference drawer');
     await mobile.keyboard.press('Escape');
     await mobile.waitForSelector('[data-testid="reference-drawer"]', { state: 'detached' });
+
+    // Mute toggle is present in the top bar and flips its pressed state both ways.
+    const muteBtn = mobile.locator('[data-testid="mute-toggle"]');
+    assert((await muteBtn.getAttribute('aria-pressed')) === 'false', 'sound starts on for a fresh profile');
+    await muteBtn.click();
+    assert((await muteBtn.getAttribute('aria-pressed')) === 'true', 'mute toggle switches sound off');
+    await muteBtn.click();
+    assert((await muteBtn.getAttribute('aria-pressed')) === 'false', 'mute toggle switches sound back on');
+
+    // Phone gameplay at 390×844: the card and its primary answer control fit without scrolling.
+    await mobile.locator('[data-testid="start-duel"]').click();
+    await mobile.waitForSelector('[data-testid="game-card"]');
+    await mobile.waitForSelector('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn');
+    await settle(mobile, 420);
+    const primaryBox = await mobile
+      .locator('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn')
+      .first()
+      .boundingBox();
+    assert(primaryBox !== null, 'mobile session shows a primary answer control');
+    assert(
+      primaryBox.y + primaryBox.height <= 844,
+      `mobile primary answer control fits inside 390×844 (bottom ${Math.round(primaryBox.y + primaryBox.height)}px)`,
+    );
+    const mobileCardBox = await mobile.locator('[data-testid="game-card"]').boundingBox();
+    assert(mobileCardBox !== null, 'mobile session shows the gameplay card');
+    assert(
+      mobileCardBox.y + mobileCardBox.height <= 844,
+      `mobile gameplay card fits inside 390×844 (bottom ${Math.round(mobileCardBox.y + mobileCardBox.height)}px)`,
+    );
+    assert((await mobile.locator('[data-testid="mute-toggle"]').count()) === 1, 'mute toggle stays in the session top bar');
+    await assertNoHorizontalOverflow(mobile, 'mobile gameplay');
+    await assertLayout(mobile, 'mobile gameplay');
+    await assertNoRawLatex(mobile, 'mobile gameplay');
+    await takeShot(mobile, shots, '08_mobile_session.png', '390×844');
+    await mobile.locator('[data-testid="exit-session"]').click();
+    await mobile.waitForSelector('[data-testid="start-duel"]:not([disabled])');
     await mobileCtx.close();
 
     // ======================= ERROR GATE ====================================

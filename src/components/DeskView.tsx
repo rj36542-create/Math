@@ -5,6 +5,7 @@ import type { ProgressOverview } from '../engine/types';
 import { palette, partAccents } from '../theme/palette';
 import { ArrowIcon, BookIcon, ClockIcon, FolderIcon, StarIcon } from './Icons';
 import { Tex } from './Math';
+import { SoundToggle } from './SoundToggle';
 
 interface DeskViewProps {
   overview: ProgressOverview | null;
@@ -99,9 +100,12 @@ export function DeskView({
           </div>
         </div>
 
-        <button type="button" className="paper-btn ref-trigger" data-testid="open-reference" aria-label="Open Quick Reference" onClick={onOpenReference}>
-          <BookIcon size={22} /> QUICK REFERENCE
-        </button>
+        <div className="desk-actions">
+          <SoundToggle />
+          <button type="button" className="paper-btn ref-trigger" data-testid="open-reference" aria-label="Open Quick Reference" onClick={onOpenReference}>
+            <BookIcon size={22} /> QUICK REFERENCE
+          </button>
+        </div>
       </header>
 
       <main className="desk-main">
