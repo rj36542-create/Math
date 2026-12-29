@@ -2,7 +2,7 @@
 
 #[cfg(feature = "desktop")]
 fn main() {
-    math_mastery_lib::run_desktop();
+    math_mastery_lib::run();
 }
 
 #[cfg(not(feature = "desktop"))]

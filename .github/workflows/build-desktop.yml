@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   windows:
-    name: Windows x64 installer
+    name: Windows x64 build + runtime smoke test
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,8 +47,23 @@ jobs:
           cargo clippy -- -D warnings
           cargo test
 
-      - name: Build Tauri v2 desktop app (NSIS + MSI)
+      - name: Enable WebView2 remote debugging for the smoke build only
+        run: node .github/scripts/patch-tauri-config.mjs enable
+
+      - name: Build smoke-test binary (no installers yet)
+        run: npx tauri build --features desktop --no-bundle
+
+      - name: Runtime smoke test (window, CSP, IPC, Web Audio, SQLite)
+        run: node .github/scripts/windows-smoke.mjs
+
+      - name: Remove remote debugging arguments for the release build
+        run: node .github/scripts/patch-tauri-config.mjs disable
+
+      - name: Build Tauri v2 desktop installers (NSIS + MSI)
         run: npm run desktop:build
+
+      - name: Verify SQLite database written by the app
+        run: python .github/scripts/verify-db.py
 
       - name: Upload Windows installers as workflow artifact
         uses: actions/upload-artifact@v4

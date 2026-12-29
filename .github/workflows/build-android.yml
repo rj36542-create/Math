@@ -1,0 +1,92 @@
+name: Build Android APK (Rust + Tauri v2)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android arm64 APK (Tauri v2 + Rust engine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust stable with Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK, platforms and build tools
+        run: |
+          set -e
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "platforms;android-34" "build-tools;35.0.0" "ndk;27.0.12077973" > /tmp/sdkmanager.log 2>&1 || { tail -30 /tmp/sdkmanager.log; exit 1; }
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run frontend tests and build
+        run: |
+          npm run typecheck
+          npm run test
+          npm run build
+
+      - name: Initialize Tauri Android project
+        run: npx tauri android init --ci --skip-targets-install
+
+      - name: Build debug-signed APK (aarch64)
+        run: npx tauri android build --apk --debug --target aarch64 --features desktop --ci
+
+      - name: Collect and verify the APK
+        run: |
+          set -euo pipefail
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -size +1M | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "No APK found; listing build outputs:"
+            find src-tauri/gen/android/app/build/outputs -type f | head -n 40 || true
+            exit 1
+          fi
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E "AndroidManifest.xml|classes.dex|lib/arm64-v8a/libmath_mastery_lib.so"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK" | head -n 8
+          mkdir -p release-artifacts
+          cp "$APK" release-artifacts/PaperMath-v1.0.0-android.apk
+          ls -la release-artifacts
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperMath-v1.0.0-android
+          path: release-artifacts/PaperMath-v1.0.0-android.apk
+          if-no-files-found: error
