@@ -9,7 +9,7 @@ if not os.path.exists(path):
     print(f"FAIL: database not found at {path}")
     sys.exit(1)
 
-conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+conn = sqlite3.connect(path)
 version = conn.execute("PRAGMA user_version").fetchone()[0]
 tables = sorted(row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"))
 cards = conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0]

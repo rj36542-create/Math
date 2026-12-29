@@ -186,7 +186,7 @@ try {
         parts: overview.parts?.length,
         totalCards: overview.totalCards,
         cards: session.cards?.length,
-        target: session.targetCards,
+        targetCount: session.targetCount,
         state: answer.state,
         stability: answer.stability,
         intervalDays: answer.intervalDays,
@@ -197,7 +197,7 @@ try {
     }
   });
   check('IPC get_progress_overview returns 4 parts and 663 cards', ipc.parts === 4 && ipc.totalCards === 663, JSON.stringify(ipc));
-  check('IPC get_daily_session returns a 24-card 10-minute duel', ipc.cards === 24 && ipc.target === 24, `cards=${ipc.cards}`);
+  check('IPC get_daily_session returns a 24-card 10-minute duel', ipc.cards === 24 && ipc.targetCount === 24, `cards=${ipc.cards} targetCount=${ipc.targetCount}`);
   check(
     'IPC submit_answer persists FSRS-7 scheduling to SQLite',
     typeof ipc.stability === 'number' && ipc.stability > 0 && typeof ipc.intervalDays === 'number',

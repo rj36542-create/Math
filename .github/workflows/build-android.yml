@@ -40,7 +40,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install Android SDK packages (API 37, build-tools 37, NDK 29)
+      - name: Install Android SDK packages (API 36, build-tools 36, NDK 29)
         run: |
           set -euo pipefail
           if [ -z "${ANDROID_HOME:-}" ]; then export ANDROID_HOME=/usr/local/lib/android/sdk; fi
@@ -54,10 +54,12 @@ jobs:
           echo "Using sdkmanager: $SDKMANAGER (SDK: $ANDROID_HOME)"
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
           : > /tmp/sdkmanager.log
-          for pkg in "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.13846066"; do
+          for pkg in "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13846066"; do
             echo "--- installing $pkg"
-            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "$pkg" >> /tmp/sdkmanager.log 2>&1 || { echo "FAILED package: $pkg"; tail -n 15 /tmp/sdkmanager.log; exit 1; }
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "$pkg" >> /tmp/sdkmanager.log 2>&1 || { echo "FAILED package: $pkg"; grep -a "Failed to find package\|Warning" /tmp/sdkmanager.log | tail -n 5; exit 1; }
           done
+          # API 37 is not published in the stable channel yet; install it only if available.
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platforms;android-37" >> /tmp/sdkmanager.log 2>&1 || echo "API 37 not available in the SDK channel; the generated project will be pinned to API 36."
           test -d "$ANDROID_HOME/ndk/29.0.13846066"
           echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
@@ -74,6 +76,17 @@ jobs:
 
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci --skip-targets-install
+
+      - name: Pin generated project to the installed Android API level
+        run: |
+          set -euo pipefail
+          if [ -d "$ANDROID_HOME/platforms/android-37" ]; then
+            echo "Using compileSdk 37 (installed)."
+          else
+            echo "Using compileSdk/targetSdk 36 (API 37 is not in the stable SDK channel)."
+            grep -rlE "(compileSdk|targetSdk) = 37" src-tauri/gen/android --include='*.kts' | xargs -r sed -i -E 's/(compileSdk|targetSdk) = 37/\1 = 36/g'
+          fi
+          grep -rnE "compileSdk|targetSdk" src-tauri/gen/android --include='*.kts' | head -n 6
 
       - name: Build debug-signed APK (aarch64)
         run: npx tauri android build --apk --debug --target aarch64 --features desktop --ci
