@@ -1,0 +1,17 @@
+/** One static, non-flickering paper-grain overlay (pure SVG noise, no animation). */
+export function PaperGrain() {
+  return (
+    <div className="paper-grain" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+        <filter id="paper-grain-filter" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="2" stitchTiles="stitch" result="noise" />
+          <feColorMatrix in="noise" type="saturate" values="0" result="gray" />
+          <feComponentTransfer in="gray">
+            <feFuncA type="table" tableValues="0 0.75" />
+          </feComponentTransfer>
+        </filter>
+        <rect width="100%" height="100%" filter="url(#paper-grain-filter)" />
+      </svg>
+    </div>
+  );
+}

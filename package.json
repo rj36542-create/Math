@@ -1,0 +1,40 @@
+{
+  "name": "math-mastery-paper-cutout",
+  "private": true,
+  "version": "1.0.0",
+  "description": "2D Painted Paper Cut-Out math mastery app: Tables 1-20 + Complete Mathematics Parts 1-3 (Rust FSRS-7 + Tauri v2 + React/KaTeX).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420 --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "export:catalog": "tsx scripts/export-catalog.ts",
+    "qa:visual": "tsx scripts/qa-visual.ts",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev --features desktop",
+    "desktop:build": "tauri build --features desktop"
+  },
+  "dependencies": {
+    "@fontsource/anton": "^6.0.1",
+    "@fontsource/bebas-neue": "^6.0.0",
+    "@fontsource/nunito": "^6.0.1",
+    "@tauri-apps/api": "^2.13.0",
+    "katex": "^0.16.47",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.7",
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "playwright": "^1.66.1",
+    "tsx": "^4.23.18",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}

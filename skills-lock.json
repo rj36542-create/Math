@@ -1,0 +1,54 @@
+{
+  "skills": {
+    "av-rust-desktop-architecture": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "fce5f35401ccd6e4bfc92c3d6ff3e2ce9ccaa61903fb5622343e33d0dc986344",
+      "skillPath": "skills/av-rust-desktop-architecture/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "av-rust-desktop-bootstrap": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "39c1db04b86b349e3a8ddbe79f620fed836c23d488de780add6afc3a2814d068",
+      "skillPath": "skills/av-rust-desktop-bootstrap/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "av-rust-desktop-design": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "25096f6a2dc43c72e60f21483f81c12d4f171fb38a78d795952c872f45d89937",
+      "skillPath": "skills/av-rust-desktop-design/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "av-rust-desktop-develop": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "830b7332f111a1530fc90dee62da909febfd3c9edc0e3243b60cf2f196487cb3",
+      "skillPath": "skills/av-rust-desktop-develop/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "av-rust-desktop-grow": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "4040b8a4251a8e43d70a60eabab2a708b791e5bc6840197e52bd5b183806bede",
+      "skillPath": "skills/av-rust-desktop-grow/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "av-rust-desktop-ship": {
+      "commit": "ffe41d28c90f5ca2502fee030669dd207ece0136",
+      "computedHash": "8950602a12c8c91304b8c493984fab79edb3f3266ea8f2dae4f8bac546ac4648",
+      "skillPath": "skills/av-rust-desktop-ship/SKILL.md",
+      "source": "avatsaev/av-rust-desktop-app-builder-skill",
+      "sourceType": "github"
+    },
+    "frontend-design": {
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,40 @@
+[package]
+name = "math-mastery"
+version = "1.0.0"
+description = "Math Mastery — 2D Painted Paper Cut-Out drills with a Rust FSRS-7 engine"
+authors = ["Math Mastery"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "math_mastery_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "math-mastery"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[features]
+default = []
+desktop = ["dep:tauri", "dep:tauri-build"]
+
+[dependencies]
+fsrs = "=7.0.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
