@@ -6,6 +6,7 @@ import '@fontsource/nunito/700.css';
 import '@fontsource/nunito/800.css';
 import 'katex/dist/katex.min.css';
 import './styles/app.css';
+import './styles/android-polish.css';
 
 import { createRoot } from 'react-dom/client';
 import App from './App';

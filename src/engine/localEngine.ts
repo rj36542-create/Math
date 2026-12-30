@@ -301,7 +301,11 @@ export class LocalEngine implements MathEngine {
     };
   }
 
-  private selectPartCards(part: PartId, quota: number, nowMs: number, rng: () => number): PlannedCard[] {
+  /**
+   * One pass over every unique card of a part: due reviews first, alternating with
+   * fill (fresh cards interleaved by game, then future-scheduled cards).
+   */
+  private partPass(part: PartId, nowMs: number, rng: () => number): Card[] {
     const cards = CARDS_BY_PART[part];
     const orderIndex = new Map(cards.map((c, i) => [c.id, i] as const));
     const recOf = (c: Card): StoredCard | undefined => this.state.cards[c.id];
@@ -329,26 +333,46 @@ export class LocalEngine implements MathEngine {
         const r = recOf(c);
         return !!r && r.reps > 0;
       })
-      .sort((a, b) => recOf(a)!.due! - recOf(b)!.due! || orderIndex.get(a.id)! - orderIndex.get(b.id)!);
+      .sort((a, b) => {
+        const da = recOf(a)!.due ?? Number.MAX_SAFE_INTEGER;
+        const db = recOf(b)!.due ?? Number.MAX_SAFE_INTEGER;
+        return da - db || orderIndex.get(a.id)! - orderIndex.get(b.id)!;
+      });
 
     const freshOrdered = interleaveByGame(shuffle(newPool, rng));
     const fillPool = [...freshOrdered, ...futurePool];
 
-    const chosenDue = dueList.slice(0, quota);
-    const chosenFill = fillPool.slice(0, Math.max(0, quota - chosenDue.length));
-
+    // Alternate due reviews with fill so reviews are spread through the pass.
     const ordered: Card[] = [];
     let di = 0;
     let fi = 0;
-    while (di < chosenDue.length || fi < chosenFill.length) {
-      if (di < chosenDue.length) ordered.push(chosenDue[di++]!);
-      if (fi < chosenFill.length) ordered.push(chosenFill[fi++]!);
+    while (di < dueList.length || fi < fillPool.length) {
+      if (di < dueList.length) ordered.push(dueList[di++]!);
+      if (fi < fillPool.length) ordered.push(fillPool[fi++]!);
     }
-
-    return ordered.map((c) => this.toPlanned(c));
+    return ordered;
   }
 
-  private toPlanned(c: Card): PlannedCard {
+  /**
+   * Fill a part quota. When the requested session needs more cards than the deck
+   * holds, cycle the deck again (fresh shuffle per pass) and mark the pass number
+   * so the UI can vary procedural operands.
+   */
+  private selectPartCards(part: PartId, quota: number, nowMs: number, rng: () => number): PlannedCard[] {
+    const planned: PlannedCard[] = [];
+    let cycle = 0;
+    while (planned.length < quota && cycle < 64) {
+      const pass = this.partPass(part, nowMs, rng);
+      for (const c of pass) {
+        if (planned.length >= quota) break;
+        planned.push(this.toPlanned(c, cycle));
+      }
+      cycle += 1;
+    }
+    return planned;
+  }
+
+  private toPlanned(c: Card, cycle: number): PlannedCard {
     const r = this.state.cards[c.id];
     return {
       cardId: c.id,
@@ -357,6 +381,7 @@ export class LocalEngine implements MathEngine {
       topicId: c.topicId,
       isReview: !!r && r.reps > 0,
       due: r && r.due !== null ? iso(r.due) : null,
+      cycle,
     };
   }
 

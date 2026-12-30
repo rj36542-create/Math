@@ -3,7 +3,7 @@ import { playPlace } from '../audio/sfx';
 import type { BlitzChoiceCard, BlitzPadCard, Card, ForgeCard, SlicerCard } from '../curriculum/types';
 import { shuffledTiles } from '../engine/gameUtils';
 import { Diagram } from './Diagrams';
-import { Tex } from './Math';
+import { PromptMath, Tex } from './Math';
 
 export interface GameViewProps {
   card: Card;
@@ -103,7 +103,7 @@ function BlitzPadView({ card, disabled, onAnswer }: GameViewProps & { card: Blit
   return (
     <>
       <div className="prompt-block">
-        <Tex latex={card.promptLatex} className="prompt-math prompt-math--blitz" />
+        <PromptMath latex={card.promptLatex} className="prompt-math prompt-math--blitz" />
       </div>
       <div className="answer-zone pad-zone">
         <div className="pad-readout-row">
@@ -181,7 +181,7 @@ function BlitzChoiceView({ card, disabled, onAnswer }: GameViewProps & { card: B
   return (
     <>
       <div className="prompt-block">
-        <Tex latex={card.promptLatex} className="prompt-math prompt-math--blitz" />
+        <PromptMath latex={card.promptLatex} className="prompt-math prompt-math--blitz" />
       </div>
       <div className="answer-zone choice-zone" data-testid="choice-grid">
         {card.choices.map((ch, i) => (
@@ -324,7 +324,7 @@ function SlicerView({ card, disabled, onAnswer }: GameViewProps & { card: Slicer
     <>
       <div className="prompt-block prompt-block--slicer">
         {card.promptText ? <p className="slicer-prompt-text">{card.promptText}</p> : null}
-        {card.promptLatex ? <Tex latex={card.promptLatex} className="slicer-prompt-math" /> : null}
+        {card.promptLatex ? <PromptMath latex={card.promptLatex} className="slicer-prompt-math" /> : null}
       </div>
       {card.diagram ? (
         <div className="diagram-frame" data-testid="diagram-frame">

@@ -9,8 +9,8 @@ use crate::error::{EngineError, EngineResult};
 use crate::scheduler::StoredSchedule;
 use crate::time::{day_number, iso_from_unix};
 
-/// Durations offered by the Daily Paper Duel poster, in minutes.
-pub const ALLOWED_DURATIONS: [i64; 4] = [10, 15, 20, 30];
+/// Durations offered by the Daily Paper Duel poster, in minutes (up to a 200-minute marathon).
+pub const ALLOWED_DURATIONS: [i64; 8] = [10, 20, 30, 60, 90, 120, 150, 200];
 /// Seconds of study time budgeted per card.
 pub const SECONDS_PER_CARD: usize = 25;
 /// On a miss, the card returns after this many other turns (Cover-Copy-Compare).
@@ -27,6 +27,8 @@ pub struct PlannedCard {
     pub is_review: bool,
     /// ISO-8601 due time for reviewed cards; `None` for never-seen cards.
     pub due: Option<String>,
+    /// Deck pass: 0 = first pass, 1+ = cycled repeat with fresh procedural variation.
+    pub cycle: u32,
 }
 
 /// Response of `get_daily_session`.
@@ -164,20 +166,18 @@ fn to_planned(entry: &CatalogEntry, progress: &HashMap<String, StoredSchedule>) 
         } else {
             None
         },
+        cycle: 0,
     }
 }
 
-/// Picks due reviews first, then unseen cards (shuffled + game-interleaved) and
-/// finally future-scheduled cards, alternating due with fill.
-fn select_part_cards(
-    catalog: &Catalog,
+/// One pass over every unique card of a part: due reviews first, alternating
+/// with fill (unseen cards shuffled + game-interleaved, then future-scheduled).
+fn round_candidates<'a>(
+    entries: &[&'a CatalogEntry],
     progress: &HashMap<String, StoredSchedule>,
-    part: u8,
-    quota: usize,
     now_unix: i64,
     rng: &mut Rng,
-) -> Vec<PlannedCard> {
-    let entries = catalog.by_part(part);
+) -> Vec<&'a CatalogEntry> {
     let order_of = |card: &CatalogEntry| -> usize {
         entries
             .iter()
@@ -194,7 +194,7 @@ fn select_part_cards(
     let mut due: Vec<&CatalogEntry> = Vec::new();
     let mut fresh: Vec<&CatalogEntry> = Vec::new();
     let mut future: Vec<&CatalogEntry> = Vec::new();
-    for entry in &entries {
+    for &entry in entries {
         match progress.get(&entry.id) {
             Some(record) if record.reps > 0 => match record.due {
                 Some(due_at) if due_at <= now_unix => due.push(entry),
@@ -218,27 +218,51 @@ fn select_part_cards(
     let mut fill = interleave_by_game(&fresh);
     fill.extend(future);
 
-    let chosen_due: Vec<&CatalogEntry> = due.into_iter().take(quota).collect();
-    let fill_quota = quota.saturating_sub(chosen_due.len());
-    let chosen_fill: Vec<&CatalogEntry> = fill.into_iter().take(fill_quota).collect();
-
-    let mut ordered: Vec<PlannedCard> =
-        Vec::with_capacity(chosen_due.len().saturating_add(chosen_fill.len()));
-    let mut due_iter = chosen_due.into_iter();
-    let mut fill_iter = chosen_fill.into_iter();
+    let mut ordered: Vec<&CatalogEntry> = Vec::with_capacity(entries.len());
+    let mut due_iter = due.into_iter();
+    let mut fill_iter = fill.into_iter();
     loop {
         let mut pushed = false;
         if let Some(card) = due_iter.next() {
-            ordered.push(to_planned(card, progress));
+            ordered.push(card);
             pushed = true;
         }
         if let Some(card) = fill_iter.next() {
-            ordered.push(to_planned(card, progress));
+            ordered.push(card);
             pushed = true;
         }
         if !pushed {
             break;
         }
+    }
+    ordered
+}
+
+/// Fill a part quota. If the request needs more cards than the deck holds, pass
+/// over the deck again with a fresh shuffle and tag each later pass with its
+/// cycle number so the player can vary procedural operands.
+fn select_part_cards(
+    catalog: &Catalog,
+    progress: &HashMap<String, StoredSchedule>,
+    part: u8,
+    quota: usize,
+    now_unix: i64,
+    rng: &mut Rng,
+) -> Vec<PlannedCard> {
+    let entries = catalog.by_part(part);
+    let mut ordered: Vec<PlannedCard> = Vec::with_capacity(quota);
+    let mut cycle: u32 = 0;
+    while ordered.len() < quota && cycle < 64 {
+        let round = round_candidates(&entries, progress, now_unix, rng);
+        for entry in round {
+            if ordered.len() >= quota {
+                break;
+            }
+            let mut planned = to_planned(entry, progress);
+            planned.cycle = cycle;
+            ordered.push(planned);
+        }
+        cycle += 1;
     }
     ordered
 }
@@ -335,18 +359,56 @@ mod tests {
 
     #[test]
     fn duration_caps_match_the_spec() {
-        assert_eq!(target_count(10), 24);
-        assert_eq!(target_count(15), 36);
-        assert_eq!(target_count(20), 48);
-        assert_eq!(target_count(30), 72);
-        for (duration, expected) in [(10, 24), (15, 36), (20, 48), (30, 72)] {
-            let plan = plan_for(duration, None, &empty_progress());
-            assert_eq!(plan.target_count, expected);
-            assert_eq!(plan.cards.len(), expected);
-            assert_eq!(plan.duration_mins, duration as u8);
+        let expected = [
+            (10, 24),
+            (20, 48),
+            (30, 72),
+            (60, 144),
+            (90, 216),
+            (120, 288),
+            (150, 360),
+            (200, 480),
+        ];
+        for (duration, count) in expected {
+            assert_eq!(target_count(duration), count);
+            let plan = plan_for(i64::from(duration), None, &empty_progress());
+            assert_eq!(plan.target_count, count);
+            assert_eq!(plan.cards.len(), count);
+            assert_eq!(plan.duration_mins, duration);
         }
+        assert_eq!(validate_duration(15), Err(EngineError::InvalidDuration(15)));
         assert_eq!(validate_duration(12), Err(EngineError::InvalidDuration(12)));
         assert_eq!(validate_duration(-5), Err(EngineError::InvalidDuration(-5)));
+    }
+
+    #[test]
+    fn marathon_folders_cycle_the_deck_for_the_full_card_count() {
+        // Part 0 holds 200 unique cards; a 200-minute folder run needs 480.
+        let plan = plan_for(200, Some(0), &empty_progress());
+        assert_eq!(plan.cards.len(), 480);
+        let first_pass: Vec<&str> = plan
+            .cards
+            .iter()
+            .filter(|c| c.cycle == 0)
+            .map(|c| c.card_id.as_str())
+            .collect();
+        assert_eq!(first_pass.len(), 200);
+        let first_unique: std::collections::HashSet<&str> = first_pass.iter().copied().collect();
+        assert_eq!(first_unique.len(), 200, "cycle 0 has no duplicate cards");
+        assert!(plan.cards.iter().any(|c| c.cycle == 1));
+        assert!(plan.cards.iter().any(|c| c.cycle == 2));
+        for cycle in 0..=2_u32 {
+            let mut ids: Vec<&str> = plan
+                .cards
+                .iter()
+                .filter(|c| c.cycle == cycle)
+                .map(|c| c.card_id.as_str())
+                .collect();
+            let total = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), total, "no duplicates inside cycle {cycle}");
+        }
     }
 
     #[test]
@@ -407,7 +469,7 @@ mod tests {
         let a = plan_for(10, None, &empty_progress());
         let b = plan_for(10, None, &empty_progress());
         assert_eq!(a.cards, b.cards);
-        let c = plan_for(15, None, &empty_progress());
+        let c = plan_for(20, None, &empty_progress());
         assert_ne!(a.cards[0].card_id, c.cards[0].card_id);
     }
 

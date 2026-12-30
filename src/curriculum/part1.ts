@@ -267,7 +267,7 @@ function buildNumberSystemCards(): Card[] {
   return cards;
 }
 
-function squareShortcut(n: number): string {
+export function squareShortcut(n: number): string {
   const sq = n * n;
   if (n === 1) return '1² = 1.';
   if (n % 10 === 5) {

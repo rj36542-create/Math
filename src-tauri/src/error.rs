@@ -20,7 +20,7 @@ impl fmt::Display for EngineError {
             Self::InvalidDuration(mins) => {
                 write!(
                     f,
-                    "Invalid duration: {mins} minutes. Allowed: 10, 15, 20, 30."
+                    "Invalid duration: {mins} minutes. Allowed: 10, 20, 30, 60, 90, 120, 150, 200."
                 )
             }
             Self::InvalidPart(part) => {

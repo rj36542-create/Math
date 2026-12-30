@@ -28,32 +28,35 @@ function deckTag(a: number): string {
   return 'tables-16-20';
 }
 
+/** Build one table card. `id` is injectable so procedural variants keep the same FSRS card id. */
+export function makeTableCard(a: number, b: number, id: string = `mul:${a}x${b}`): BlitzPadCard {
+  const product = a * b;
+  const reverse = isReverseDivision(a, b);
+  const answer = reverse ? b : product;
+  const tags = ['tables', deckTag(a)];
+  if (reverse) tags.push('reverse-division');
+  return pad({
+    id,
+    part: 0,
+    topicId: 'P0',
+    refId: 'tables',
+    prompt: reverse ? `${product} \\div ${a} = ?` : `${a} \\times ${b} = ?`,
+    answer,
+    answerLatex: reverse
+      ? `${b} \\quad (\\text{since } ${a} \\times ${b} = ${product})`
+      : `${product}`,
+    shortcut: reverse
+      ? `Ask: ${a} × ? = ${product}. Since ${a} × ${b} = ${product}, the answer is ${b}.`
+      : tableShortcut(a, b),
+    tags,
+  });
+}
+
 function buildTables(): BlitzPadCard[] {
   const cards: BlitzPadCard[] = [];
   for (let a = 1; a <= 20; a += 1) {
     for (let b = 1; b <= 10; b += 1) {
-      const product = a * b;
-      const reverse = isReverseDivision(a, b);
-      const answer = reverse ? b : product;
-      const tags = ['tables', deckTag(a)];
-      if (reverse) tags.push('reverse-division');
-      cards.push(
-        pad({
-          id: `mul:${a}x${b}`,
-          part: 0,
-          topicId: 'P0',
-          refId: 'tables',
-          prompt: reverse ? `${product} \\div ${a} = ?` : `${a} \\times ${b} = ?`,
-          answer,
-          answerLatex: reverse
-            ? `${b} \\quad (\\text{since } ${a} \\times ${b} = ${product})`
-            : `${product}`,
-          shortcut: reverse
-            ? `Ask: ${a} × ? = ${product}. Since ${a} × ${b} = ${product}, the answer is ${b}.`
-            : tableShortcut(a, b),
-          tags,
-        }),
-      );
+      cards.push(makeTableCard(a, b));
     }
   }
   return cards;

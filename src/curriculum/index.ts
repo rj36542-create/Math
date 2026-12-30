@@ -3,6 +3,7 @@ import { part1Cards } from './part1';
 import { part2Cards } from './part2';
 import { part3Cards } from './part3';
 import { tableCards } from './tables';
+import { makeSessionVariant } from './variants';
 import type { Card, CatalogEntry, PartId } from './types';
 
 export * from './types';
@@ -11,8 +12,11 @@ export { FRACTION_TABLE, part1Cards } from './part1';
 export { part2Cards } from './part2';
 export { part3Cards } from './part3';
 export { tableCards, isReverseDivision } from './tables';
-export { REFERENCE_SECTIONS } from './reference';
-export type { ReferenceSection, ReferenceEntry } from './reference';
+export { REFERENCE_SECTIONS, REFERENCE_CHAPTERS, chapterEntries, countChapterEntries } from './reference';
+export type { ReferenceSection, ReferenceEntry, ReferenceChapter } from './reference';
+export { hintFor } from './hints';
+export type { CardHint, HintLine } from './hints';
+export { makeSessionVariant } from './variants';
 
 /** Every playable card, grouped by Part (0 → 3) in catalog order. */
 export const ALL_CARDS: Card[] = [...tableCards, ...part1Cards, ...part2Cards, ...part3Cards];
@@ -41,6 +45,12 @@ export const CATALOG: CatalogEntry[] = catalogMeta(ALL_CARDS);
 
 export function getCard(id: string): Card | undefined {
   return CARD_BY_ID.get(id);
+}
+
+/** Card to display for a planned turn; cycle > 0 swaps operands for procedural cards. */
+export function getSessionCard(id: string, cycle: number): Card | undefined {
+  const card = CARD_BY_ID.get(id);
+  return card ? makeSessionVariant(card, cycle) : undefined;
 }
 
 /** Deterministic JSON used for `src-tauri/src/catalog.json` (freshness-tested). */

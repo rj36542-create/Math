@@ -55,15 +55,26 @@ fn ten_minute_duel_serves_24_interleaved_cards_and_caps_match_spec() {
     ids.dedup();
     assert_eq!(ids.len(), 24, "no duplicate cards inside one duel");
 
-    for (duration, expected) in [(15, 36), (20, 48), (30, 72)] {
+    for (duration, expected) in [
+        (20, 48),
+        (30, 72),
+        (60, 144),
+        (90, 216),
+        (120, 288),
+        (150, 360),
+        (200, 480),
+    ] {
         let next = engine.get_daily_session(duration, None).expect("duel");
         assert_eq!(next.duration_mins, duration as u8);
         assert_eq!(next.target_count, expected);
         assert_eq!(next.cards.len(), expected);
     }
     assert_eq!(
-        engine.get_daily_session(30, None).expect("duel").session_id,
-        "rs-5"
+        engine
+            .get_daily_session(200, None)
+            .expect("duel")
+            .session_id,
+        "rs-9"
     );
 
     // Part filter.
@@ -92,8 +103,15 @@ fn ten_minute_duel_serves_24_interleaved_cards_and_caps_match_spec() {
     assert_eq!(replay.cards, plan.cards);
 
     // A different duration draws a different shuffle.
-    let fifteen = fresh.get_daily_session(15, None).expect("15-minute duel");
-    assert_ne!(fifteen.cards[0].card_id, plan.cards[0].card_id);
+    let twenty = fresh.get_daily_session(20, None).expect("20-minute duel");
+    assert_ne!(twenty.cards[0].card_id, plan.cards[0].card_id);
+
+    // A marathon folder run cycles the deck for the full card count.
+    let marathon = fresh
+        .get_daily_session(200, Some(0))
+        .expect("200-minute tables folder");
+    assert_eq!(marathon.cards.len(), 480);
+    assert!(marathon.cards.iter().any(|c| c.cycle > 0));
 }
 
 #[test]

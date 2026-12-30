@@ -55,35 +55,38 @@ function freshEngine() {
 }
 
 describe('Session builder — duration caps and budgets', () => {
-  it('maps 10 / 15 / 20 / 30 minutes to 24 / 36 / 48 / 72 cards at 25 s per card', () => {
-    expect([10, 15, 20, 30].map(targetCountFor)).toEqual([24, 36, 48, 72]);
-    for (const mins of [10, 15, 20, 30]) {
+  it('maps 10 / 20 / 30 / 60 / 90 / 120 / 150 / 200 minutes to 24 / 48 / 72 / 144 / 216 / 288 / 360 / 480 cards at 25 s per card', () => {
+    const durations = [10, 20, 30, 60, 90, 120, 150, 200];
+    expect(durations.map(targetCountFor)).toEqual([24, 48, 72, 144, 216, 288, 360, 480]);
+    for (const mins of durations) {
       expect(targetCountFor(mins) * SECONDS_PER_CARD).toBeLessThanOrEqual(mins * 60);
     }
   });
 
-  it('rejects durations other than 10, 15, 20 or 30 minutes', () => {
+  it('rejects durations outside the 8 presets (including the retired 15-minute slot)', () => {
     const { engine } = freshEngine();
-    for (const bad of [0, 5, 12, 25, 45, -10]) {
+    for (const bad of [0, 5, 12, 15, 25, 45, -10]) {
       expect(() => engine.buildSession(bad, null)).toThrow(/Invalid duration/);
     }
     expect(() => engine.buildSession(10, 4 as unknown as PartId)).toThrow(/Invalid part filter/);
   });
 
   it('caps a fresh Daily Paper Duel exactly to each duration target', () => {
-    for (const [mins, expected] of [[10, 24], [15, 36], [20, 48], [30, 72]] as const) {
+    for (const [mins, expected] of [[10, 24], [20, 48], [30, 72], [60, 144], [90, 216], [120, 288], [150, 360], [200, 480]] as const) {
       const { engine } = freshEngine();
       const plan = engine.buildSession(mins, null);
       expect(plan.durationMins).toBe(mins);
       expect(plan.targetCount).toBe(expected);
       expect(plan.cards).toHaveLength(expected);
       expect(plan.filterPart).toBeNull();
-      expect(new Set(plan.cards.map((c) => c.cardId)).size).toBe(expected);
       for (const c of plan.cards) {
         expect(CARD_BY_ID.has(c.cardId)).toBe(true);
         expect(c.isReview).toBe(false);
         expect(c.due).toBeNull();
+        expect(c.cycle).toBeGreaterThanOrEqual(0);
       }
+      // Up to 60 minutes a full duel draws unique cards across Parts 0–3.
+      if (mins <= 60) expect(new Set(plan.cards.map((c) => c.cardId)).size).toBe(expected);
     }
   });
 
@@ -96,7 +99,7 @@ describe('Session builder — duration caps and budgets', () => {
     expect(new Set(plan.cards.map((c) => c.game))).toEqual(new Set(['blitz', 'forge', 'slicer']));
   });
 
-  it('restricts folder sessions to the selected part and never exceeds available cards', () => {
+  it('restricts folder sessions to the selected part and cycles the deck when the target exceeds unique cards', () => {
     for (const part of [0, 1, 2, 3] as const) {
       const { engine } = freshEngine();
       const plan = engine.buildSession(10, part);
@@ -107,16 +110,38 @@ describe('Session builder — duration caps and budgets', () => {
         expect(CARD_BY_ID.get(c.cardId)?.part).toBe(part);
       }
     }
+    // Part 2 holds only 68 unique cards; a 30-minute folder run still serves 72.
     const { engine } = freshEngine();
     const bigPart2 = engine.buildSession(30, 2);
-    expect(bigPart2.cards).toHaveLength(CARDS_BY_PART[2].length); // 68 < 72 target
-    expect(bigPart2.cards.length).toBeLessThanOrEqual(72);
+    expect(bigPart2.cards).toHaveLength(72);
+    expect(bigPart2.cards.filter((c) => c.cycle === 0)).toHaveLength(CARDS_BY_PART[2].length);
+    expect(bigPart2.cards.filter((c) => c.cycle === 1)).toHaveLength(72 - CARDS_BY_PART[2].length);
+    expect(new Set(bigPart2.cards.slice(0, 68).map((c) => c.cardId)).size).toBe(68);
+  });
+
+  it('cycles the tables deck with fresh procedural variations for a 200-minute marathon', () => {
+    const { engine } = freshEngine();
+    const plan = engine.buildSession(200, 0);
+    expect(plan.cards).toHaveLength(480);
+    expect(plan.targetCount).toBe(480);
+    expect(plan.cards.filter((c) => c.cycle === 0)).toHaveLength(200);
+    expect(new Set(plan.cards.filter((c) => c.cycle === 0).map((c) => c.cardId)).size).toBe(200);
+    expect(plan.cards.some((c) => c.cycle === 1)).toBe(true);
+    expect(plan.cards.some((c) => c.cycle === 2)).toBe(true);
+    for (let cycle = 0; cycle <= 2; cycle += 1) {
+      const ids = plan.cards.filter((c) => c.cycle === cycle).map((c) => c.cardId);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+    // Same id, fresh operands when the deck comes round again.
+    const first = plan.cards[0]!;
+    const repeat = plan.cards.find((c) => c.cycle === 1 && c.cardId === first.cardId);
+    expect(repeat).toBeDefined();
   });
 
   it('interleaves blitz, forge and slicer inside a Part 1 folder session', () => {
     const { engine } = freshEngine();
-    const plan = engine.buildSession(15, 1);
-    expect(plan.cards).toHaveLength(36);
+    const plan = engine.buildSession(20, 1);
+    expect(plan.cards).toHaveLength(48);
     expect(new Set(plan.cards.slice(0, 3).map((c) => c.game))).toEqual(new Set(['blitz', 'forge', 'slicer']));
     const games = new Set(plan.cards.map((c) => c.game));
     expect(games.has('forge')).toBe(true);

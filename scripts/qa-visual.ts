@@ -111,7 +111,18 @@ async function assertLayout(page: Page, label: string): Promise<void> {
       if (rect.width === 0 && rect.height === 0) return;
       const cs = getComputedStyle(he);
       if (cs.display === 'none' || cs.visibility === 'hidden') return;
-      if (rect.left < -1 || rect.right > vw + 1) {
+      // Controls inside a dedicated horizontal scroller (chapter tabs) may sit off-screen by design.
+      let inScroller = false;
+      let anc = he.parentElement;
+      while (anc && anc !== document.body) {
+        const ox = getComputedStyle(anc).overflowX;
+        if (ox === 'auto' || ox === 'scroll') {
+          inScroller = true;
+          break;
+        }
+        anc = anc.parentElement;
+      }
+      if (!inScroller && (rect.left < -1 || rect.right > vw + 1)) {
         out.push(`overflow-x <${he.tagName.toLowerCase()} class="${he.className}"> ${Math.round(rect.left)}..${Math.round(rect.right)} vw=${vw}`);
       }
       if (he.tagName === 'BUTTON' && (rect.width < 44 || rect.height < 44)) {
@@ -293,6 +304,350 @@ async function advanceFromFeedback(page: Page): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Phone flow: Home · folder picker · Book chapters · Drill · HINT sheet
+// ---------------------------------------------------------------------------
+function flat(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+interface PhonePlan {
+  viewport: { width: number; height: number };
+  label: string;
+  tag: string;
+  shots: ShotLog[];
+  errors: string[];
+  shotHome: string;
+  shotChapters: string;
+  shotFractions?: string;
+  shotPrimes?: string;
+  shot3d: string;
+  shotDrill: string;
+  shotHint: string;
+  shotFolder?: string;
+}
+
+async function assertContained(page: Page, parentSel: string, childSel: string, label: string): Promise<void> {
+  const bad = await page.evaluate(
+    ({ parentSel: ps, childSel: cs }) => {
+      const out: string[] = [];
+      document.querySelectorAll(ps).forEach((parent, pi) => {
+        const pr = parent.getBoundingClientRect();
+        parent.querySelectorAll(cs).forEach((child) => {
+          const cr = child.getBoundingClientRect();
+          if (cr.width === 0) return;
+          if (cr.right > pr.right + 1 || cr.left < pr.left - 1) {
+            out.push(`#${pi} ${Math.round(cr.left)}..${Math.round(cr.right)} outside ${Math.round(pr.left)}..${Math.round(pr.right)} (${(child.textContent ?? '').trim().slice(0, 18)})`);
+          }
+        });
+      });
+      return out;
+    },
+    { parentSel, childSel },
+  );
+  assert(bad.length === 0, `${label}${bad.length ? ` → ${bad.slice(0, 4).join(' | ')}` : ''}`);
+}
+
+async function expectChapter(page: Page, id: string, title: string, count: number, label: string): Promise<void> {
+  const tab = page.locator(`[data-testid="chapter-${id}"]`);
+  await tab.scrollIntoViewIfNeeded();
+  await tab.click();
+  await sleep(160);
+  const cnt = flat(await page.locator('[data-testid="reference-count"]').innerText());
+  assert(cnt === `${count} entries`, `${label}: ${title} shows ${count} entries (got "${cnt}")`);
+  assert((await tab.getAttribute('aria-pressed')) === 'true', `${label}: ${title} tab is active`);
+}
+
+async function verifyPhone(browser: Browser, plan: PhonePlan): Promise<void> {
+  const { viewport: vp, label, tag } = plan;
+  console.log(`\n[phone ${label}] Home · folder picker · Book · Drill · HINT`);
+  const ctx: BrowserContext = await browser.newContext({ viewport: vp });
+  const page: Page = await ctx.newPage();
+  trackErrors(page, plan.errors, tag);
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.waitForSelector('[data-testid="start-duel"]:not([disabled])');
+  await settle(page, 420);
+
+  // ---------- Home: 8 durations 10m–200m + safe area ----------
+  assert((await page.locator('button[data-testid^="duration-"]').count()) === 8, `${tag}: eight duration pills on Home`);
+  for (const [mins, cards] of [[10, 24], [20, 48], [30, 72], [60, 144], [90, 216], [120, 288], [150, 360], [200, 480]] as const) {
+    const pill = page.locator(`[data-testid="duration-${mins}"]`);
+    const t = flat(await pill.innerText());
+    assert(t.includes(`${mins}m`) && t.includes(`${cards} cards`), `${tag}: pill ${mins}m shows ${cards} cards ("${t}")`);
+    const box = await pill.boundingBox();
+    assert(
+      box !== null && box.x >= -1 && box.x + box.width <= vp.width + 1 && box.height >= 48,
+      `${tag}: ${mins}m pill fits width and is ≥48px tall (${Math.round(box?.width ?? 0)}×${Math.round(box?.height ?? 0)})`,
+    );
+  }
+  await page.locator('[data-testid="duration-200"]').click();
+  const bigSummary = flat(await page.locator('[data-testid="duration-summary"]').innerText()).toLowerCase();
+  assert(bigSummary.includes('200m') && bigSummary.includes('480 cards'), `${tag}: Home summary shows 200m → 480 cards ("${bigSummary}")`);
+  const homePad = await page.evaluate(() => ({
+    desk: parseFloat(getComputedStyle(document.querySelector('.desk')!).paddingTop),
+    headerTop: document.querySelector('.desk-header')?.getBoundingClientRect().top ?? -1,
+  }));
+  assert(homePad.desk >= 16 && homePad.headerTop >= 16, `${tag}: Home honours the top safe area (${homePad.desk}px pad, header top ${Math.round(homePad.headerTop)}px)`);
+  await assertNoHorizontalOverflow(page, `${tag} home`);
+  await assertLayout(page, `${tag} home`);
+  await assertNoRawLatex(page, `${tag} home`);
+  await takeShot(page, plan.shots, plan.shotHome, label, true);
+  await page.locator('[data-testid="duration-10"]').click();
+
+  // ---------- Folder picker: choose 200m, start, then Android back ----------
+  await page.locator('[data-testid="folder-0"]').click();
+  await page.waitForSelector('[data-testid="folder-sheet"]');
+  assert((await page.locator('[data-testid="folder-sheet"] [data-testid^="folder-duration-"]').count()) === 8, `${tag}: folder picker offers all eight durations`);
+  await page.locator('[data-testid="folder-duration-200"]').click();
+  const folderSummary = flat(await page.locator('[data-testid="folder-summary"]').innerText()).toLowerCase();
+  assert(folderSummary.includes('200 minutes') && folderSummary.includes('480 cards'), `${tag}: folder picker previews 200 minutes → 480 cards ("${folderSummary}")`);
+  if (plan.shotFolder) await takeShot(page, plan.shots, plan.shotFolder, label);
+  await page.locator('[data-testid="folder-start"]').click();
+  await page.waitForSelector('[data-testid="game-card"]');
+  await page.waitForSelector('[data-testid="progress-count"]');
+  const folderProgress = flat(await page.locator('[data-testid="progress-count"]').innerText());
+  assert(folderProgress.endsWith('/ 480'), `${tag}: 200-minute folder session plans 480 cards (progress "${folderProgress}")`);
+  const sessionPad = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.session-screen')!).paddingTop));
+  assert(sessionPad >= 16, `${tag}: Drill honours the top safe area (${sessionPad}px)`);
+  await page.evaluate(() => window.history.back());
+  await page.waitForSelector('[data-testid="start-duel"]:not([disabled])');
+  assert(true, `${tag}: Android back closes the 200m folder session and returns to the desk`);
+  await page.locator('[data-testid="duration-10"]').click();
+
+  // ---------- Book: chapters, rich entries, zero clipping ----------
+  await page.locator('[data-testid="open-reference"]').click();
+  await page.waitForSelector('[data-testid="reference-drawer"]');
+  await page.waitForSelector('[data-testid="ref-section-t1-prime-list"]');
+  await settle(page, 300);
+  const allCount = flat(await page.locator('[data-testid="reference-count"]').innerText());
+  assert(allCount === '161 entries', `${tag}: Book shows 161 entries in All / Search (got "${allCount}")`);
+  const tabCount = await page.locator('[data-testid="chapter-tabs"] [data-testid^="chapter-"]').count();
+  assert(tabCount === 11, `${tag}: Book has 11 chapter tabs (got ${tabCount})`);
+  const tabText = flat(await page.locator('[data-testid="chapter-tabs"]').innerText());
+  for (const expected of [
+    'All / Search 161',
+    'Tables 1–20 20',
+    'Number Systems 23',
+    'Fractions & % 13',
+    'Squares, Cubes & Roots 11',
+    'Exponents & Powers 9',
+    'Algebra & Identities 15',
+    'Ratios & Proportions 6',
+    'Profit/Loss & SI/CI 11',
+    'Geometry & 3D Solids 36',
+    'Statistics & Set Theory 17',
+  ]) {
+    assert(tabText.includes(expected), `${tag}: chapter tab shows "${expected}"`);
+  }
+  const bookTop = await page.evaluate(() => {
+    const input = document.querySelector('[data-testid="reference-search"]')!.getBoundingClientRect();
+    const badge = document.querySelector('[data-testid="reference-count"]')!.getBoundingClientRect();
+    return {
+      titleTop: document.querySelector('.drawer-title')?.getBoundingClientRect().top ?? -1,
+      overlap: input.right > badge.left + 1,
+      inputInside: input.right <= window.innerWidth,
+      badgeInside: badge.right <= window.innerWidth,
+    };
+  });
+  assert(bookTop.titleTop >= 12, `${tag}: Book title clears the status-bar safe area (top ${Math.round(bookTop.titleTop)}px)`);
+  assert(!bookTop.overlap && bookTop.inputInside && bookTop.badgeInside, `${tag}: Book search input and entry count badge never overlap`);
+  await assertNoHorizontalOverflow(page, `${tag} book all`);
+  await assertLayout(page, `${tag} book all`);
+  await assertNoRawLatex(page, `${tag} book all`);
+  await takeShot(page, plan.shots, plan.shotChapters, label);
+
+  await expectChapter(page, 'fractions', 'Fractions & %', 13, tag);
+  assert((await page.locator('.ref-cell-grid').count()) >= 1, `${tag}: Fractions chapter renders the fraction-decimal-% table grid`);
+  await assertContained(page, '.ref-cell-grid', '.ref-cell', `${tag}: fraction table cells stay inside the grid`);
+  const gridFit = await page.evaluate(() =>
+    [...document.querySelectorAll('.ref-cell-grid')].every((g) => {
+      const box = g.getBoundingClientRect();
+      return box.right <= window.innerWidth + 1 && box.left >= -1 && (g as HTMLElement).scrollWidth <= (g as HTMLElement).clientWidth + 1;
+    }),
+  );
+  assert(gridFit, `${tag}: fraction table grid fits inside the phone width with zero clipping`);
+  await assertNoHorizontalOverflow(page, `${tag} book fractions`);
+  await assertNoRawLatex(page, `${tag} book fractions`);
+  if (plan.shotFractions) await takeShot(page, plan.shots, plan.shotFractions, label);
+
+  await expectChapter(page, 'number-systems', 'Number Systems', 23, tag);
+  const primeSection = page.locator('[data-testid="ref-section-t1-prime-list"]');
+  await primeSection.scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    const body = document.querySelector('.drawer-body')! as HTMLElement;
+    const head = document.querySelector('.drawer-top')!.getBoundingClientRect().height;
+    const sec = document.querySelector('[data-testid="ref-section-t1-prime-list"]')!;
+    body.scrollTop += sec.getBoundingClientRect().top - head - 8;
+  });
+  await settle(page, 200);
+  assert((await primeSection.locator('.ref-pill').count()) === 25, `${tag}: All 25 Primes renders 25 pills`);
+  await assertContained(page, '.ref-pills', '.ref-pill', `${tag}: prime pills stay inside their box`);
+  const primeRows = await page.evaluate(() => {
+    const pills = [...document.querySelectorAll('[data-testid="ref-section-t1-prime-list"] .ref-pill')];
+    const tops = new Set(pills.map((p) => Math.round(p.getBoundingClientRect().top)));
+    const container = document.querySelector('[data-testid="ref-section-t1-prime-list"] .ref-pills')! as HTMLElement;
+    const box = container.getBoundingClientRect();
+    return { rows: tops.size, scrollOk: container.scrollWidth <= container.clientWidth + 1 && box.right <= window.innerWidth + 1 && box.left >= -1 };
+  });
+  assert(primeRows.rows >= 2 && primeRows.scrollOk, `${tag}: prime pills wrap across ${primeRows.rows} rows with no sideways scroll`);
+  await assertNoHorizontalOverflow(page, `${tag} book primes`);
+  if (plan.shotPrimes) await takeShot(page, plan.shots, plan.shotPrimes, label);
+
+  await expectChapter(page, 'geometry', 'Geometry & 3D Solids', 36, tag);
+  const solids = page.locator('[data-testid="ref-section-t10-3d"]');
+  await solids.scrollIntoViewIfNeeded();
+  await settle(page, 200);
+  const solidChecks = await page.evaluate(() => {
+    const section = document.querySelector('[data-testid="ref-section-t10-3d"]')! as HTMLElement;
+    const sr = section.getBoundingClientRect();
+    const formulas = [...section.querySelectorAll('.ref-formulas')].map((f) => ({
+      n: f.children.length,
+      tops: [...f.children].map((c) => Math.round(c.getBoundingClientRect().top)),
+      right: f.getBoundingClientRect().right,
+    }));
+    const blocks = [...section.querySelectorAll('.ref-latex')].map((b) => b.getBoundingClientRect().right);
+    return {
+      scrollOk: section.scrollWidth <= section.clientWidth + 1,
+      inViewport: sr.right <= window.innerWidth + 1 && sr.left >= -1,
+      multi: formulas.some((f) => f.n >= 2 && new Set(f.tops).size === f.n),
+      formulasFit: formulas.every((f) => f.right <= sr.right + 1),
+      blocksFit: blocks.every((r) => r <= sr.right + 1),
+    };
+  });
+  assert(solidChecks.scrollOk && solidChecks.inViewport && solidChecks.blocksFit && solidChecks.formulasFit, `${tag}: 3D Solids cards and formulas stay inside their paper card`);
+  assert(solidChecks.multi, `${tag}: multi-formula 3D entries stack vertically instead of crowding one line`);
+  await assertNoHorizontalOverflow(page, `${tag} book 3d`);
+  await assertNoRawLatex(page, `${tag} book 3d`);
+  await takeShot(page, plan.shots, plan.shot3d, label);
+
+  await page.locator('[data-testid="reference-search"]').fill('cone');
+  await sleep(180);
+  const searchCount = flat(await page.locator('[data-testid="reference-count"]').innerText());
+  assert(!searchCount.startsWith('0 ') && !searchCount.startsWith('0 of'), `${tag}: Book search finds "cone" (${searchCount})`);
+  assert((await page.locator('[data-testid="ref-section-t10-3d"]').count()) === 1, `${tag}: Book search across chapters surfaces the 3D Solids section`);
+  await assertNoHorizontalOverflow(page, `${tag} book search`);
+  await page.locator('[data-testid="reference-search"]').fill('');
+  await expectChapter(page, 'all', 'All / Search', 161, tag);
+  await page.evaluate(() => window.history.back());
+  await page.waitForSelector('[data-testid="reference-drawer"]', { state: 'detached' });
+  assert(true, `${tag}: Android back closes the Book and returns to the desk`);
+
+  // ---------- Drill: HINT button, paused timers, step-by-step sheet ----------
+  await page.locator('[data-testid="start-duel"]').click();
+  await page.waitForSelector('[data-testid="game-card"]');
+  await page.waitForSelector('[data-testid="hint-btn"]');
+  await page.waitForSelector('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn');
+  await settle(page, 420);
+  const drill = await page.evaluate(() => {
+    const vh = window.innerHeight;
+    const card = document.querySelector('[data-testid="game-card"]')!.getBoundingClientRect();
+    const hint = document.querySelector('[data-testid="hint-btn"]')!.getBoundingClientRect();
+    const primary = document.querySelector('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn')!.getBoundingClientRect();
+    return { cardBottom: card.bottom, cardTop: card.top, hintTop: hint.top, hintBottom: hint.bottom, hintH: hint.height, hintLeft: hint.left, hintRight: hint.right, primaryBottom: primary.bottom, vh };
+  });
+  assert(drill.cardTop >= 0 && drill.cardBottom <= drill.vh + 1, `${tag}: gameplay card fills the screen without dropping past the bottom (${Math.round(drill.cardBottom)} ≤ ${drill.vh})`);
+  assert(drill.hintH >= 48 && drill.hintTop >= 0 && drill.hintBottom <= drill.vh, `${tag}: HINT button visible and ≥48px inside the viewport (h ${Math.round(drill.hintH)}px)`);
+  assert(drill.hintLeft >= 0 && drill.hintRight <= vp.width + 1, `${tag}: HINT button stays inside the phone width`);
+  assert(drill.primaryBottom <= drill.hintTop + 1, `${tag}: answer zone sits above the HINT bar with no overlap`);
+  await assertNoHorizontalOverflow(page, `${tag} drill`);
+  await assertLayout(page, `${tag} drill`);
+  await assertNoRawLatex(page, `${tag} drill`);
+  await takeShot(page, plan.shots, plan.shotDrill, label);
+
+  const cardBefore = await readCurrentCardId(page);
+  await page.locator('[data-testid="hint-btn"]').click();
+  await page.waitForSelector('[data-testid="hint-sheet"]');
+  await settle(page, 320);
+  assert((await page.locator('[data-testid="session-paused"]').innerText()).trim() === 'PAUSED', `${tag}: session clock shows PAUSED while hint is open`);
+  assert((await page.locator('[data-testid="hint-timer-paused"]').innerText()).trim() === 'PAUSED', `${tag}: hint sheet shows a PAUSED chip`);
+  assert((await page.locator('[data-testid="turn-clock-label"]').innerText()).trim() === 'PAUSED', `${tag}: per-card timer shows PAUSED while hint is open`);
+  const hintInfo = await page.evaluate(() => {
+    const sheet = document.querySelector('[data-testid="hint-sheet"]')!.querySelector('.hint-sheet')! as HTMLElement;
+    const sr = sheet.getBoundingClientRect();
+    const blocks = [...sheet.querySelectorAll('.hint-block')];
+    const methodSteps = blocks[1] ? blocks[1].querySelectorAll('.hint-steps li').length : 0;
+    const solutionSteps = sheet.querySelectorAll('.hint-steps--solution li').length;
+    const answer = sheet.querySelector('[data-testid="hint-final-answer"]')!;
+    const scroll = sheet.querySelector('.hint-scroll')! as HTMLElement;
+    const actions = [...sheet.querySelectorAll('.hint-actions .paper-btn')].map((b) => b.getBoundingClientRect());
+    return {
+      blocks: blocks.length,
+      methodSteps,
+      solutionSteps,
+      answerText: (answer.textContent ?? '').trim(),
+      answerMath: answer.querySelectorAll('.katex').length,
+      ruleMath: sheet.querySelectorAll('.hint-rule-math .katex').length,
+      sheetTop: sr.top,
+      sheetBottom: sr.bottom,
+      sheetLeft: sr.left,
+      sheetRight: sr.right,
+      scrollable: getComputedStyle(scroll).overflowY,
+      actionsInside: actions.length === 2 && actions.every((a) => a.top >= 0 && a.bottom <= window.innerHeight + 1 && a.left >= 0 && a.right <= window.innerWidth + 1 && a.height >= 48),
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+    };
+  });
+  assert(hintInfo.blocks >= 3, `${tag}: hint shows rule, method and worked-solution blocks (${hintInfo.blocks})`);
+  assert(hintInfo.ruleMath >= 1, `${tag}: hint shows the rule/concept formula`);
+  assert(hintInfo.methodSteps >= 3, `${tag}: hint lists a numbered step-by-step method (${hintInfo.methodSteps} steps)`);
+  assert(hintInfo.solutionSteps >= 2, `${tag}: hint walks the full solution for this question (${hintInfo.solutionSteps} steps)`);
+  assert(hintInfo.answerText.length > 0 || hintInfo.answerMath > 0, `${tag}: hint highlights the exact final answer ("${hintInfo.answerText.slice(0, 30)}")`);
+  assert(hintInfo.sheetTop >= 0 && hintInfo.sheetBottom <= hintInfo.vh + 1 && hintInfo.sheetLeft >= -1 && hintInfo.sheetRight <= hintInfo.vw + 1, `${tag}: hint sheet fits inside the viewport (${Math.round(hintInfo.sheetTop)}..${Math.round(hintInfo.sheetBottom)} of ${hintInfo.vh})`);
+  assert(hintInfo.actionsInside, `${tag}: TRY ANSWERING and GOT IT — NEXT CARD buttons stay inside the viewport`);
+  assert(hintInfo.scrollable === 'auto' || hintInfo.scrollable === 'scroll', `${tag}: hint body is scrollable`);
+
+  const clockA = flat(await page.locator('.session-clock').innerText());
+  const turnA = flat(await page.locator('[data-testid="turn-clock-label"]').innerText());
+  const turnW1 = await page.locator('.turn-timer-fill').evaluate((el) => (el as HTMLElement).style.width);
+  await sleep(1400);
+  const clockB = flat(await page.locator('.session-clock').innerText());
+  const turnB = flat(await page.locator('[data-testid="turn-clock-label"]').innerText());
+  const turnW2 = await page.locator('.turn-timer-fill').evaluate((el) => (el as HTMLElement).style.width);
+  assert(clockA === clockB && turnA === 'PAUSED' && turnB === 'PAUSED' && turnW1 === turnW2, `${tag}: session clock and per-card countdown freeze while hint is open (clock stayed "${clockA}", bar ${turnW1})`);
+  await assertNoHorizontalOverflow(page, `${tag} hint open`);
+  await assertNoRawLatex(page, `${tag} hint open`);
+  await takeShot(page, plan.shots, plan.shotHint, label);
+
+  await page.locator('[data-testid="hint-try"]').click();
+  await page.waitForSelector('[data-testid="hint-sheet"]', { state: 'detached' });
+  assert((await page.locator('[data-testid="session-paused"]').count()) === 0, `${tag}: TRY ANSWERING closes the hint and clears PAUSED`);
+  await sleep(1500);
+  const clockC = flat(await page.locator('.session-clock').innerText());
+  const turnC = flat(await page.locator('[data-testid="turn-clock-label"]').innerText());
+  assert(/\d+s/.test(turnC), `${tag}: per-card timer resumes after TRY ANSWERING ("${turnC}")`);
+  assert(clockC !== clockA, `${tag}: session clock resumes after TRY ANSWERING ("${clockA}" → "${clockC}")`);
+
+  await page.locator('[data-testid="hint-btn"]').click();
+  await page.waitForSelector('[data-testid="hint-sheet"]');
+  await page.locator('[data-testid="hint-next"]').click();
+  await page.waitForSelector('[data-testid="hint-sheet"]', { state: 'detached' });
+  await page.waitForFunction((prev) => document.querySelector('[data-testid="game-card"]')?.getAttribute('data-card-id') !== prev, cardBefore, { timeout: 8000 });
+  const cardAfter = await readCurrentCardId(page);
+  assert(cardAfter !== cardBefore, `${tag}: GOT IT — NEXT CARD advances straight to the next card (${cardBefore} → ${cardAfter})`);
+  assert((await page.locator('[data-testid="hint-btn"]').count()) === 1, `${tag}: the next card also has its own unlimited HINT button`);
+  await assertNoHorizontalOverflow(page, `${tag} post-hint`);
+
+  // The skipped card should return for a spaced re-check 4 turns later.
+  let recheckAt = -1;
+  for (let i = 1; i <= 4; i += 1) {
+    const idNow = await readCurrentCardId(page);
+    if (idNow === cardBefore) {
+      recheckAt = i;
+      break;
+    }
+    const c = CARD_BY_ID.get(idNow);
+    assert(c !== undefined, `${tag}: re-check turn card ${idNow} exists in the curriculum`);
+    await playCard(page, c!, true);
+    await advanceFromFeedback(page);
+  }
+  if (recheckAt === -1 && (await readCurrentCardId(page)) === cardBefore) recheckAt = 5;
+  assert(recheckAt >= 3 && recheckAt <= 5, `${tag}: hint-skipped card returns for a spaced re-check ${recheckAt} turns later`);
+
+  await page.locator('[data-testid="exit-session"]').click();
+  await page.waitForSelector('[data-testid="start-duel"]:not([disabled])');
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------------------
 // Main QA flow
 // ---------------------------------------------------------------------------
 async function main(): Promise<void> {
@@ -303,7 +658,7 @@ async function main(): Promise<void> {
   let browser: Browser | null = null;
 
   try {
-    browser = await chromium.launch({ args: ['--disable-gpu', '--disable-dev-shm-usage'] });
+    browser = await chromium.launch({ args: ['--disable-gpu', '--disable-dev-shm-usage', '--no-sandbox'] });
 
     // ======================= DESKTOP 1280×720 ==============================
     console.log('\n[1/6] Desktop home desk');
@@ -321,7 +676,11 @@ async function main(): Promise<void> {
     await settle(desktop, 450);
 
     assert((await desktop.locator('button[data-testid^="folder-"]').count()) === 4, 'four paper topic folders on the desk');
-    assert((await desktop.locator('[data-testid^="duration-"]').count()) === 4, 'four duration pills (10/15/20/30)');
+    assert((await desktop.locator('button[data-testid^="duration-"]').count()) === 8, 'eight duration pills (10–200 minutes)');
+    for (const [mins, cards] of [[10, 24], [20, 48], [30, 72], [60, 144], [90, 216], [120, 288], [150, 360], [200, 480]] as const) {
+      const pillText = (await desktop.locator(`[data-testid="duration-${mins}"]`).innerText()).replace(/\s+/g, ' ');
+      assert(pillText.includes(`${mins}m`) && pillText.includes(`${cards} cards`), `desktop pill ${mins}m shows ${cards} cards`);
+    }
     const fontsOk = await desktop.evaluate(() => {
       const loaded = [...document.fonts]
         .filter((f) => f.status === 'loaded')
@@ -339,14 +698,36 @@ async function main(): Promise<void> {
     console.log('\n[2/6] Duration pills + Quick Paper Reference drawer');
     await desktop.locator('[data-testid="duration-20"]').click();
     assert((await desktop.locator('[data-testid="duration-20"]').getAttribute('aria-pressed')) === 'true', '20-min pill selects');
+    await desktop.locator('[data-testid="duration-200"]').click();
+    const bigSummary = (await desktop.locator('[data-testid="duration-summary"]').innerText()).replace(/\s+/g, ' ').trim().toLowerCase();
+    assert(bigSummary.includes('200m') && bigSummary.includes('480 cards'), `duration summary scales to 200m → 480 cards (${bigSummary})`);
+    await desktop.locator('[data-testid="duration-30"]').click();
+    const midSummary = (await desktop.locator('[data-testid="duration-summary"]').innerText()).replace(/\s+/g, ' ').trim().toLowerCase();
+    assert(midSummary.includes('30m') && midSummary.includes('72 cards'), `duration summary scales to 30m → 72 cards (${midSummary})`);
     await desktop.locator('[data-testid="duration-10"]').click();
     assert((await desktop.locator('[data-testid="duration-10"]').getAttribute('aria-pressed')) === 'true', '10-min pill selects');
     assert((await desktop.locator('[data-testid="start-duel"]').innerText()).includes('START DAILY DUEL'), 'duel button ready');
 
+    // Paper folders open a duration picker instead of locking to PLAY 10m.
+    await desktop.locator('[data-testid="folder-1"]').click();
+    await desktop.waitForSelector('[data-testid="folder-sheet"]');
+    assert((await desktop.locator('[data-testid="folder-sheet"] [data-testid^="folder-duration-"]').count()) === 8, 'folder picker offers all eight durations (10m–200m)');
+    await desktop.locator('[data-testid="folder-duration-60"]').click();
+    const folderSummary = (await desktop.locator('[data-testid="folder-summary"]').innerText()).replace(/\s+/g, ' ').trim().toLowerCase();
+    assert(folderSummary.includes('60 minutes') && folderSummary.includes('144 cards'), `folder picker previews 60m → 144 cards (${folderSummary})`);
+    await desktop.locator('[data-testid="folder-cancel"]').click();
+    await desktop.waitForSelector('[data-testid="folder-sheet"]', { state: 'detached' });
+    assert(true, 'folder picker CANCEL closes without starting a session');
+
     await desktop.locator('[data-testid="open-reference"]').click();
     await desktop.waitForSelector('[data-testid="reference-drawer"]');
     await desktop.waitForSelector('[data-testid="ref-section-t1-prime-list"]');
+    assert((await desktop.locator('[data-testid="chapter-tabs"] [data-testid^="chapter-"]').count()) === 11, 'Book shows 11 chapter tabs on desktop');
     const allCount = (await desktop.locator('[data-testid="reference-count"]').innerText()).trim();
+    assert(allCount === '161 entries', `Book shows 161 entries in All / Search (${allCount})`);
+    await desktop.locator('[data-testid="chapter-geometry"]').click();
+    assert((await desktop.locator('[data-testid="reference-count"]').innerText()).trim() === '36 entries', 'Geometry & 3D Solids chapter shows 36 entries');
+    await desktop.locator('[data-testid="chapter-all"]').click();
     await desktop.locator('[data-testid="reference-search"]').fill('prime');
     await sleep(150);
     const filteredCount = (await desktop.locator('[data-testid="reference-count"]').innerText()).trim();
@@ -509,6 +890,9 @@ async function main(): Promise<void> {
       console.log('  Daily draw had no diagram slicer card — capturing one from a focused Part 3 folder session.');
       for (const folder of [3, 2] as const) {
         await desktop.locator(`[data-testid="folder-${folder}"]`).click();
+        await desktop.waitForSelector('[data-testid="folder-sheet"]');
+        await desktop.locator('[data-testid="folder-duration-10"]').click();
+        await desktop.locator('[data-testid="folder-start"]').click();
         const started = await waitForTurnOrStop(desktop);
         assert(started === 'card', `Part ${folder === 3 ? '3' : '2'} folder session starts`);
         for (let i = 0; i < 30 && !gameShot.slicerDiagram; i += 1) {
@@ -538,65 +922,51 @@ async function main(): Promise<void> {
 
     await desktopCtx.close();
 
-    // ======================= MOBILE 390×844 ================================
-    console.log('\n[6/6] Mobile home desk + reference drawer (390×844)');
-    const mobileCtx: BrowserContext = await browser.newContext({ viewport: MOBILE });
-    const mobile: Page = await mobileCtx.newPage();
-    trackErrors(mobile, errors, 'mobile');
-    await mobile.goto(BASE, { waitUntil: 'networkidle' });
-    await mobile.waitForSelector('[data-testid="start-duel"]:not([disabled])');
-    await settle(mobile, 450);
-    await assertNoHorizontalOverflow(mobile, 'mobile home');
-    await assertLayout(mobile, 'mobile home');
-    await assertNoRawLatex(mobile, 'mobile home');
-    await takeShot(mobile, shots, '01_home_desk_mobile.png', '390×844', true);
+    // ======================= PHONE VIEWPORTS =================================
+    console.log('\n[6/9] Phone 390×844');
+    await verifyPhone(browser, {
+      viewport: MOBILE,
+      label: '390×844',
+      tag: 'phone390',
+      shots,
+      errors,
+      shotHome: '01_home_desk_mobile.png',
+      shotChapters: '11_book_chapters_mobile.png',
+      shotFractions: '12_book_fractions_mobile.png',
+      shotPrimes: '13_book_primes_mobile.png',
+      shot3d: '14_book_3d_mobile.png',
+      shotFolder: '19_folder_sheet_mobile.png',
+      shotDrill: '08_mobile_session.png',
+      shotHint: '15_mobile_hint_open.png',
+    });
 
-    await mobile.locator('[data-testid="open-reference"]').click();
-    await mobile.waitForSelector('[data-testid="reference-drawer"]');
-    await mobile.locator('[data-testid="reference-search"]').fill('cone');
-    await sleep(150);
-    const mobileCount = (await mobile.locator('[data-testid="reference-count"]').innerText()).trim();
-    assert(mobileCount !== '0 entries', `mobile reference search finds entries (${mobileCount})`);
-    await assertNoHorizontalOverflow(mobile, 'mobile reference drawer');
-    await mobile.keyboard.press('Escape');
-    await mobile.waitForSelector('[data-testid="reference-drawer"]', { state: 'detached' });
+    console.log('\n[7/9] Phone 412×915');
+    await verifyPhone(browser, {
+      viewport: { width: 412, height: 915 },
+      label: '412×915',
+      tag: 'phone412',
+      shots,
+      errors,
+      shotHome: '10_home_mobile_412x915.png',
+      shotChapters: '17_book_chapters_412x915.png',
+      shot3d: '14b_book_3d_412x915.png',
+      shotDrill: '16_drill_hint_412x915.png',
+      shotHint: '18_hint_open_412x915.png',
+    });
 
-    // Mute toggle is present in the top bar and flips its pressed state both ways.
-    const muteBtn = mobile.locator('[data-testid="mute-toggle"]');
-    assert((await muteBtn.getAttribute('aria-pressed')) === 'false', 'sound starts on for a fresh profile');
-    await muteBtn.click();
-    assert((await muteBtn.getAttribute('aria-pressed')) === 'true', 'mute toggle switches sound off');
-    await muteBtn.click();
-    assert((await muteBtn.getAttribute('aria-pressed')) === 'false', 'mute toggle switches sound back on');
-
-    // Phone gameplay at 390×844: the card and its primary answer control fit without scrolling.
-    await mobile.locator('[data-testid="start-duel"]').click();
-    await mobile.waitForSelector('[data-testid="game-card"]');
-    await mobile.waitForSelector('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn');
-    await settle(mobile, 420);
-    const primaryBox = await mobile
-      .locator('[data-testid="pad-stamp"], .choice-tile, .forge-tile, .bucket-btn')
-      .first()
-      .boundingBox();
-    assert(primaryBox !== null, 'mobile session shows a primary answer control');
-    assert(
-      primaryBox.y + primaryBox.height <= 844,
-      `mobile primary answer control fits inside 390×844 (bottom ${Math.round(primaryBox.y + primaryBox.height)}px)`,
-    );
-    const mobileCardBox = await mobile.locator('[data-testid="game-card"]').boundingBox();
-    assert(mobileCardBox !== null, 'mobile session shows the gameplay card');
-    assert(
-      mobileCardBox.y + mobileCardBox.height <= 844,
-      `mobile gameplay card fits inside 390×844 (bottom ${Math.round(mobileCardBox.y + mobileCardBox.height)}px)`,
-    );
-    assert((await mobile.locator('[data-testid="mute-toggle"]').count()) === 1, 'mute toggle stays in the session top bar');
-    await assertNoHorizontalOverflow(mobile, 'mobile gameplay');
-    await assertLayout(mobile, 'mobile gameplay');
-    await assertNoRawLatex(mobile, 'mobile gameplay');
-    await takeShot(mobile, shots, '08_mobile_session.png', '390×844');
-    await mobile.locator('[data-testid="exit-session"]').click();
-    await mobile.waitForSelector('[data-testid="start-duel"]:not([disabled])');
-    await mobileCtx.close();
+    console.log('\n[8/9] Phone 360×800');
+    await verifyPhone(browser, {
+      viewport: { width: 360, height: 800 },
+      label: '360×800',
+      tag: 'phone360',
+      shots,
+      errors,
+      shotHome: '09_home_mobile_360x800.png',
+      shotChapters: '17b_book_chapters_360x800.png',
+      shot3d: '20_book_3d_360x800.png',
+      shotDrill: '21_drill_360x800.png',
+      shotHint: '22_hint_open_360x800.png',
+    });
 
     // ======================= ERROR GATE ====================================
     assert(errors.length === 0, `zero console errors and zero uncaught page errors${errors.length ? ` → ${errors.slice(0, 5).join(' | ')}` : ''}`);
@@ -609,6 +979,21 @@ async function main(): Promise<void> {
       '04_cutout_formula_forge.png',
       '05_sort_stamp_slicer_svg.png',
       '06_victory_lap_summary.png',
+      '08_mobile_session.png',
+      '09_home_mobile_360x800.png',
+      '10_home_mobile_412x915.png',
+      '11_book_chapters_mobile.png',
+      '12_book_fractions_mobile.png',
+      '13_book_primes_mobile.png',
+      '14_book_3d_mobile.png',
+      '15_mobile_hint_open.png',
+      '16_drill_hint_412x915.png',
+      '17_book_chapters_412x915.png',
+      '18_hint_open_412x915.png',
+      '19_folder_sheet_mobile.png',
+      '20_book_3d_360x800.png',
+      '21_drill_360x800.png',
+      '22_hint_open_360x800.png',
     ];
     const missing = required.filter((name) => !shots.some((s) => s.name === name));
     assert(missing.length === 0, `all required screenshots captured (${required.length} required, ${shots.length} written, incl. Victory Lap intro)`);

@@ -85,6 +85,22 @@ export function CloseIcon({ size = 22, className, color = palette.deepInk }: Ico
   );
 }
 
+export function BulbIcon({ size = 22, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path
+        d="M12 2.5 a6.5 6.5 0 0 0 -4 11.6 c0.7 0.6 1.1 1.3 1.1 2.1 v0.3 h5.8 v-0.3 c0 -0.8 0.4 -1.5 1.1 -2.1 A6.5 6.5 0 0 0 12 2.5 Z"
+        fill={palette.gold}
+        stroke={ink}
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <path d="M9.6 19 h4.8 M10.4 21.4 h3.2" fill="none" stroke={ink} strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M12 7 v4 M10 9 h4" fill="none" stroke={ink} strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function BoltIcon({ size = 22, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={className}>

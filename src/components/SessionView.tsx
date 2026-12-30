@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { playCorrect, playDeal, playLap, playMiss } from '../audio/sfx';
-import { getCard } from '../curriculum/index';
+import { getCard, getSessionCard, hintFor } from '../curriculum/index';
 import { PART_BY_ID, TOPIC_BY_ID } from '../curriculum/topics';
 import { REQUEUE_TURNS } from '../curriculum/types';
 import type { Card, DurationMins, PartId } from '../curriculum/types';
@@ -15,7 +15,7 @@ import type {
 } from '../engine/types';
 import { palette } from '../theme/palette';
 import { GameView } from './GameCards';
-import { ClockIcon } from './Icons';
+import { BulbIcon, ClockIcon } from './Icons';
 import { Tex } from './Math';
 import { SummaryReceipt, type SessionSummary } from './SummaryReceipt';
 import { SoundToggle } from './SoundToggle';
@@ -33,7 +33,11 @@ interface QueueItem {
   cardId: string;
   phase: 'main' | 'lap';
   firstEncounter: boolean;
+  cycle: number;
 }
+
+/** Turns before a hint-skipped card returns for a spaced re-check. */
+const HINT_RECHECK_TURNS = 4;
 
 interface StatsState {
   mainTotal: number;
@@ -112,6 +116,7 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
   const [turnExpired, setTurnExpired] = useState(false);
   const [planInfo, setPlanInfo] = useState<SessionPlan | null>(null);
   const [combo, setCombo] = useState(0);
+  const [hintOpen, setHintOpen] = useState(false);
 
   const statsRef = useRef<StatsState>({ ...EMPTY_STATS });
   const comboRef = useRef(0);
@@ -120,10 +125,17 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
   const answeringRef = useRef(false);
   const lapStartedRef = useRef(false);
   const advanceRef = useRef<() => void>(() => {});
+  // Timer pause bookkeeping (hint sheet freezes both clocks).
+  const elapsedPausedTotalRef = useRef(0);
+  const elapsedPauseStartRef = useRef<number | null>(null);
+  const turnLimitRef = useRef(20);
+  const turnPausedTotalRef = useRef(0);
+  const turnPauseStartRef = useRef<number | null>(null);
 
   const currentItem = queue[0];
-  const activeCard = currentItem ? getCard(currentItem.cardId) : undefined;
+  const activeCard = currentItem ? getSessionCard(currentItem.cardId, currentItem.cycle) : undefined;
   const displayCard = feedback ? feedback.card : activeCard;
+  const hint = displayCard && !feedback ? hintFor(displayCard) : null;
 
   // --- Load the session plan once. -----------------------------------------
   useEffect(() => {
@@ -134,10 +146,19 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
         const plan = await engine.getDailySession(durationMins, filterPart);
         if (cancelled) return;
         if (plan.cards.length === 0) throw new Error('No cards are available for this session.');
-        const items: QueueItem[] = plan.cards.map((c) => ({ cardId: c.cardId, phase: 'main', firstEncounter: true }));
+        const items: QueueItem[] = plan.cards.map((c) => ({
+          cardId: c.cardId,
+          phase: 'main',
+          firstEncounter: true,
+          cycle: c.cycle ?? 0,
+        }));
         startedAtRef.current = Date.now();
         lapStartedRef.current = false;
         comboRef.current = 0;
+        elapsedPausedTotalRef.current = 0;
+        elapsedPauseStartRef.current = null;
+        turnPausedTotalRef.current = 0;
+        turnPauseStartRef.current = null;
         setCombo(0);
         statsRef.current = { ...EMPTY_STATS, mainTotal: items.length };
         setStats(snapshot(statsRef.current));
@@ -145,6 +166,7 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
         setQueue(items);
         setSummary(null);
         setFeedback(null);
+        setHintOpen(false);
         setElapsedSec(0);
         setAttempt((a) => a + 1);
         setStage('playing');
@@ -159,34 +181,65 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
     };
   }, [engine, durationMins, filterPart]);
 
-  // --- Session elapsed clock. -----------------------------------------------
+  // --- Session elapsed clock (freezes while the hint sheet is open). ----------
   useEffect(() => {
     if (stage !== 'playing' && stage !== 'lapIntro') return;
-    const tick = () => setElapsedSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    const tick = () => {
+      const now = Date.now();
+      const livePause = elapsedPauseStartRef.current === null ? 0 : now - elapsedPauseStartRef.current;
+      const elapsedMs = Math.max(0, now - startedAtRef.current - elapsedPausedTotalRef.current - livePause);
+      setElapsedSec(Math.floor(elapsedMs / 1000));
+    };
     tick();
-    const id = window.setInterval(tick, 1000);
+    const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
-  }, [stage]);
+  }, [stage, hintOpen]);
 
-  // --- Gentle per-turn countdown. --------------------------------------------
+  // --- Pause / resume bookkeeping for both clocks. ----------------------------
+  useEffect(() => {
+    if (hintOpen && stage === 'playing' && !feedback) {
+      elapsedPauseStartRef.current = Date.now();
+      turnPauseStartRef.current = performance.now();
+      return;
+    }
+    if (elapsedPauseStartRef.current !== null) {
+      elapsedPausedTotalRef.current += Date.now() - elapsedPauseStartRef.current;
+      elapsedPauseStartRef.current = null;
+    }
+    if (turnPauseStartRef.current !== null) {
+      turnPausedTotalRef.current += performance.now() - turnPauseStartRef.current;
+      turnPauseStartRef.current = null;
+    }
+  }, [hintOpen, stage, feedback]);
+
+  // --- Gentle per-turn countdown (reset per card, frozen while hint is open). --
   useEffect(() => {
     if (stage !== 'playing' || feedback || !displayCard) return;
     const limit = TURN_TIME_LIMIT[displayCard.game];
+    turnLimitRef.current = limit;
     shownAtRef.current = performance.now();
+    turnPausedTotalRef.current = 0;
     setTurnLimit(limit);
     setTurnRemaining(limit);
     setTurnExpired(false);
-    const id = window.setInterval(() => {
-      const elapsed = (performance.now() - shownAtRef.current) / 1000;
+  }, [stage, feedback, attempt, displayCard]);
+
+  useEffect(() => {
+    if (stage !== 'playing' || feedback || !displayCard || hintOpen) return;
+    const limit = turnLimitRef.current;
+    const tick = () => {
+      const elapsed = (performance.now() - shownAtRef.current - turnPausedTotalRef.current) / 1000;
       const remaining = Math.max(0, limit - elapsed);
       setTurnRemaining(remaining);
       if (remaining <= 0) {
         setTurnExpired(true);
         window.clearInterval(id);
       }
-    }, 150);
+    };
+    tick();
+    const id = window.setInterval(tick, 150);
     return () => window.clearInterval(id);
-  }, [stage, feedback, attempt, displayCard]);
+  }, [stage, feedback, displayCard, hintOpen, attempt]);
 
   // --- Soft paper flick when a fresh card lands (skipped on the silent first paint). ---
   useEffect(() => {
@@ -198,13 +251,17 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
     if (stage === 'lapIntro') playLap();
   }, [stage]);
 
-  // --- Keyboard: Enter/Space advances feedback, Esc returns to the desk. -----------
+  // --- Keyboard: Enter/Space advances feedback, Esc closes hint or returns to desk. --
   useEffect(() => {
     if (stage !== 'playing' && stage !== 'lapIntro') return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (hintOpen) {
+          setHintOpen(false);
+          return;
+        }
         onExit();
         return;
       }
@@ -218,7 +275,7 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stage, feedback, submitting, onExit]);
+  }, [stage, feedback, submitting, onExit, hintOpen]);
 
   const finishSession = useCallback(async () => {
     const s = snapshot(statsRef.current);
@@ -251,16 +308,18 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
       totalAnswers: s.totalAnswers,
       missedCount: s.missedIds.length,
       lapFixedCount: s.lapFixed.length,
-      elapsedSeconds: Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000)),
+      elapsedSeconds: Math.max(1, Math.round((Date.now() - startedAtRef.current - elapsedPausedTotalRef.current) / 1000)),
       overview,
       completedAt: new Date().toISOString(),
     });
+    setHintOpen(false);
     setFeedback(null);
     setStage('summary');
   }, [durationMins, engine, filterPart, onOverview]);
 
   const advance = useCallback(() => {
     if (!feedback) return;
+    setHintOpen(false);
     setFeedback(null);
     if (queue.length === 0) {
       if (!lapStartedRef.current && statsRef.current.missedIds.length > 0) {
@@ -289,7 +348,7 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
       if (!card) return;
       answeringRef.current = true;
       setSubmitting(true);
-      const responseMs = Math.max(1, Math.round(performance.now() - shownAtRef.current));
+      const responseMs = Math.max(1, Math.round(performance.now() - shownAtRef.current - turnPausedTotalRef.current));
       try {
         const result = await engine.submitAnswer(card.id, correct, responseMs);
         if (correct) {
@@ -321,11 +380,17 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
           nextQueue = rest;
         } else {
           const index = requeueInsertIndex(rest.length, REQUEUE_TURNS);
-          const requeued: QueueItem = { cardId: card.id, phase: currentItem.phase, firstEncounter: false };
+          const requeued: QueueItem = {
+            cardId: card.id,
+            phase: currentItem.phase,
+            firstEncounter: false,
+            cycle: currentItem.cycle,
+          };
           nextQueue = [...rest.slice(0, index), requeued, ...rest.slice(index)];
         }
         setQueue(nextQueue);
         setStats(snapshot(s));
+        setHintOpen(false);
         setFeedback({ correct, result, card, phase: currentItem.phase });
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -340,17 +405,41 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
 
   const startLap = useCallback(() => {
     const missed = statsRef.current.missedIds;
-    const items: QueueItem[] = missed.map((cardId) => ({ cardId, phase: 'lap', firstEncounter: false }));
+    const items: QueueItem[] = missed.map((cardId) => ({ cardId, phase: 'lap', firstEncounter: false, cycle: 0 }));
     lapStartedRef.current = true;
     comboRef.current = 0;
     setCombo(0);
     statsRef.current = { ...statsRef.current, lapTotal: items.length };
     setStats(snapshot(statsRef.current));
     setQueue(items);
+    setHintOpen(false);
     setFeedback(null);
     setAttempt((a) => a + 1);
     setStage('playing');
   }, []);
+
+  const openHint = useCallback(() => {
+    if (feedback) return;
+    setHintOpen(true);
+  }, [feedback]);
+
+  const dismissHint = useCallback(() => setHintOpen(false), []);
+
+  /** Close the hint and move on without answering; the card returns 4 turns later. */
+  const skipFromHint = useCallback(() => {
+    if (!currentItem || feedback) return;
+    const rest = queue.slice(1);
+    const index = requeueInsertIndex(rest.length, HINT_RECHECK_TURNS);
+    const recheck: QueueItem = {
+      cardId: currentItem.cardId,
+      phase: currentItem.phase,
+      firstEncounter: currentItem.firstEncounter,
+      cycle: currentItem.cycle,
+    };
+    setHintOpen(false);
+    setQueue([...rest.slice(0, index), recheck, ...rest.slice(index)]);
+    setAttempt((a) => a + 1);
+  }, [currentItem, feedback, queue]);
 
   // -------------------------------------------------------------------------
   // Render states
@@ -430,11 +519,16 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
         </div>
       </div>
       <SoundToggle />
-      <div className="session-clock" title="Session time">
+      <div className={`session-clock${hintOpen ? ' is-paused' : ''}`} title="Session time">
         <ClockIcon size={20} />
         <span>
           {formatClock(elapsedSec)} <span className="session-clock-total">/ {formatClock(durationMins * 60)}</span>
         </span>
+        {hintOpen ? (
+          <span className="paused-pill" data-testid="session-paused">
+            PAUSED
+          </span>
+        ) : null}
       </div>
     </header>
   );
@@ -527,8 +621,10 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
             {feedback ? (
               <span className="turn-clock turn-clock--done">{feedback.correct ? 'STAMPED' : 'MISSED'}</span>
             ) : (
-              <div className={`turn-clock${turnExpired ? ' is-expired' : ''}`} title="Gentle per-card timer">
-                <span className="turn-clock-label">{turnExpired ? "TIME'S UP · KEEP GOING" : `${Math.ceil(turnRemaining)}s`}</span>
+              <div className={`turn-clock${hintOpen ? ' is-paused' : turnExpired ? ' is-expired' : ''}`} title="Gentle per-card timer" data-testid="turn-clock">
+                <span className="turn-clock-label" data-testid="turn-clock-label">
+                  {hintOpen ? 'PAUSED' : turnExpired ? "TIME'S UP · KEEP GOING" : `${Math.ceil(turnRemaining)}s`}
+                </span>
                 <div className="turn-timer">
                   <div
                     className={`turn-timer-fill${timerRatio < 0.3 ? ' is-low' : ''}`}
@@ -605,7 +701,23 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
               </div>
             </div>
           ) : (
-            <GameView key={`${attempt}-${displayCard.id}`} card={displayCard} disabled={submitting} onAnswer={handleAnswer} />
+            <>
+              <GameView key={`${attempt}-${displayCard.id}`} card={displayCard} disabled={submitting || hintOpen} onAnswer={handleAnswer} />
+              <div className="hint-bar">
+                <button
+                  type="button"
+                  className="hint-btn"
+                  data-testid="hint-btn"
+                  onClick={openHint}
+                  aria-haspopup="dialog"
+                  aria-expanded={hintOpen}
+                >
+                  <BulbIcon size={22} />
+                  <span>HINT</span>
+                </button>
+                <span className="hint-bar-note">Unlimited · pauses the timer</span>
+              </div>
+            </>
           )}
         </div>
 
@@ -614,6 +726,70 @@ export function SessionView({ engine, durationMins, filterPart, onExit, onPlayAg
         </div>
         </div>
       </main>
+      {hintOpen && hint && displayCard ? (
+        <div className="hint-layer" data-testid="hint-sheet" role="dialog" aria-modal="true" aria-label={`Step-by-step hint for ${topic.shortTitle}`}>
+          <div className="hint-backdrop" onClick={dismissHint} aria-hidden="true" />
+          <section className="hint-sheet taped-card">
+            <div className="tape tape--tl" aria-hidden="true" />
+            <div className="tape tape--br" aria-hidden="true" />
+            <header className="hint-head">
+              <div className="hint-head-copy">
+                <div className="hint-eyebrow">STEP-BY-STEP HINT · {topic.shortTitle.toUpperCase()}</div>
+                <h2 className="hint-title">{hint.concept}</h2>
+              </div>
+              <span className="hint-paused-chip" data-testid="hint-timer-paused">
+                PAUSED
+              </span>
+            </header>
+            <div className="hint-scroll">
+              <div className="hint-block">
+                <h3 className="hint-block-title">RULE / CONCEPT USED</h3>
+                <p className="hint-rule-name">{hint.concept}</p>
+                {hint.ruleLatex ? (
+                  <div className="hint-rule-math">
+                    <Tex latex={hint.ruleLatex} display />
+                  </div>
+                ) : null}
+              </div>
+              <div className="hint-block">
+                <h3 className="hint-block-title">HOW TO SOLVE</h3>
+                <ol className="hint-steps">
+                  {hint.method.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+              <div className="hint-block">
+                <h3 className="hint-block-title">FULL WORKED SOLUTION · THIS QUESTION</h3>
+                <ol className="hint-steps hint-steps--solution">
+                  {hint.solution.map((line, i) => (
+                    <li key={i}>{line.latex ? <Tex latex={line.latex} /> : <span>{line.text}</span>}</li>
+                  ))}
+                </ol>
+              </div>
+              <div className="hint-answer" data-testid="hint-final-answer">
+                <span className="hint-answer-label">FINAL ANSWER</span>
+                {hint.finalAnswer.text ? (
+                  <span className="hint-answer-text">{hint.finalAnswer.text}</span>
+                ) : (
+                  <Tex latex={hint.finalAnswer.latex ?? ''} display className="hint-answer-math" />
+                )}
+              </div>
+              <div className="hint-hook">
+                <strong>MEMORY HOOK:</strong> {hint.shortcut}
+              </div>
+            </div>
+            <footer className="hint-actions">
+              <button type="button" className="paper-btn hint-try-btn" data-testid="hint-try" onClick={dismissHint}>
+                TRY ANSWERING
+              </button>
+              <button type="button" className="paper-btn paper-btn--orange hint-next-btn" data-testid="hint-next" onClick={skipFromHint}>
+                GOT IT — NEXT CARD →
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

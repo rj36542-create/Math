@@ -121,7 +121,7 @@ export interface CatalogEntry {
   topicId: TopicId;
 }
 
-export const ALLOWED_DURATIONS = [10, 15, 20, 30] as const;
+export const ALLOWED_DURATIONS = [10, 20, 30, 60, 90, 120, 150, 200] as const;
 export type DurationMins = (typeof ALLOWED_DURATIONS)[number];
 
 /** Seconds of study time budgeted per card (used for both engines). */

@@ -7,9 +7,12 @@ import {
   CARDS_BY_PART,
   CATALOG,
   FRACTION_TABLE,
+  REFERENCE_CHAPTERS,
   REFERENCE_SECTIONS,
   TOPICS,
   buildCatalogJson,
+  chapterEntries,
+  countChapterEntries,
 } from './index';
 import type { BlitzChoiceCard, BlitzPadCard, Card, ForgeCard, SlicerCard } from './types';
 
@@ -502,6 +505,79 @@ describe('Whole-curriculum coverage and structure', () => {
   it('keeps the reference drawer complete for every topic', () => {
     const refTopics = new Set(REFERENCE_SECTIONS.map((s) => s.topicId));
     for (const t of TOPICS) expect(refTopics.has(t.id), `reference missing ${t.id}`).toBe(true);
-    expect(REFERENCE_SECTIONS.flatMap((s) => s.entries).length).toBeGreaterThan(80);
+    expect(REFERENCE_SECTIONS.flatMap((s) => s.entries).length).toBeGreaterThanOrEqual(161);
+  });
+});
+
+describe('Quick Paper Reference book — chapters and rich entries', () => {
+  it('ships the eleven chapter tabs in the requested order with entry counts', () => {
+    expect(REFERENCE_CHAPTERS.map((c) => c.id)).toEqual([
+      'all',
+      'tables',
+      'number-systems',
+      'fractions',
+      'roots',
+      'exponents',
+      'algebra',
+      'ratio',
+      'finance',
+      'geometry',
+      'stats',
+    ]);
+    expect(REFERENCE_CHAPTERS.map((c) => c.title)).toEqual([
+      'All / Search',
+      'Tables 1–20',
+      'Number Systems',
+      'Fractions & %',
+      'Squares, Cubes & Roots',
+      'Exponents & Powers',
+      'Algebra & Identities',
+      'Ratios & Proportions',
+      'Profit/Loss & SI/CI',
+      'Geometry & 3D Solids',
+      'Statistics & Set Theory',
+    ]);
+    const total = countChapterEntries('all');
+    expect(total).toBeGreaterThanOrEqual(161);
+    expect(countChapterEntries('tables')).toBe(20);
+    expect(countChapterEntries('number-systems')).toBe(23);
+    expect(countChapterEntries('fractions')).toBe(13);
+    expect(countChapterEntries('roots')).toBe(11);
+    expect(countChapterEntries('exponents')).toBe(9);
+    expect(countChapterEntries('algebra')).toBe(15);
+    expect(countChapterEntries('ratio')).toBe(6);
+    expect(countChapterEntries('finance')).toBe(11);
+    expect(countChapterEntries('geometry')).toBe(36);
+    expect(countChapterEntries('stats')).toBe(17);
+    const chapterSum = REFERENCE_CHAPTERS.filter((c) => c.id !== 'all').reduce((acc, c) => acc + countChapterEntries(c.id), 0);
+    expect(chapterSum).toBe(total);
+    for (const c of REFERENCE_CHAPTERS) {
+      expect(chapterEntries(c.id).every((s) => s.entries.length > 0), `empty section in ${c.id}`).toBe(true);
+    }
+  });
+
+  it('every entry has a formula/rule, plain-English explanation, worked example and memory hook', () => {
+    const problems: string[] = [];
+    let entries = 0;
+    for (const chapter of REFERENCE_CHAPTERS) {
+      for (const section of chapterEntries(chapter.id)) {
+        if (chapter.id !== 'all') {
+          expect(REFERENCE_SECTIONS.some((s) => s.id === section.id), `unknown section ${section.id}`).toBe(true);
+        }
+        for (const entry of section.entries) {
+          if (chapter.id === 'all') entries += 1;
+          const label = `${section.id} / ${entry.title}`;
+          const hasRule = Boolean(entry.latex || (entry.formulas && entry.formulas.length > 0) || (entry.cells && entry.cells.length > 0) || (entry.lines && entry.lines.length > 0));
+          if (!hasRule) problems.push(`${label}: missing formula/rule/table`);
+          if (entry.explanation.trim().split(/[.!?]\s/).length < 2) problems.push(`${label}: explanation too thin`);
+          if (entry.explanation.trim().length < 60) problems.push(`${label}: explanation too short`);
+          if (entry.example.length < 2) problems.push(`${label}: worked example needs steps`);
+          if (entry.example.some((s) => s.trim().length < 8)) problems.push(`${label}: empty example step`);
+          if (entry.shortcut.trim().length < 10) problems.push(`${label}: shortcut too short`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(entries).toBeGreaterThanOrEqual(161);
   });
 });

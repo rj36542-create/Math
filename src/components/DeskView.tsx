@@ -1,6 +1,7 @@
 import { ALLOWED_DURATIONS } from '../curriculum/types';
 import type { DurationMins, PartId } from '../curriculum/types';
 import { CARDS_BY_PART, PARTS, TOPICS } from '../curriculum/index';
+import { targetCountFor } from '../engine/index';
 import type { ProgressOverview } from '../engine/types';
 import { palette, partAccents } from '../theme/palette';
 import { ArrowIcon, BookIcon, ClockIcon, FolderIcon, StarIcon } from './Icons';
@@ -12,7 +13,7 @@ interface DeskViewProps {
   durationMins: DurationMins;
   onDurationChange: (d: DurationMins) => void;
   onStartDuel: () => void;
-  onStartPart: (part: PartId) => void;
+  onPickFolder: (part: PartId) => void;
   onOpenReference: () => void;
 }
 
@@ -38,9 +39,10 @@ export function DeskView({
   durationMins,
   onDurationChange,
   onStartDuel,
-  onStartPart,
+  onPickFolder,
   onOpenReference,
 }: DeskViewProps) {
+  const selectedCards = targetCountFor(durationMins);
   const ready = overview !== null;
   const streak = overview?.streakDays ?? 0;
   const accuracy = overview ? Math.round(overview.accuracyToday * 100) : 0;
@@ -71,7 +73,7 @@ export function DeskView({
             MATH <span className="brand-title-accent">MASTERY</span>
           </h1>
           <p className="brand-sub">
-            Tables 1–20 + Complete Mathematics Parts 1–3 · 10–30 minutes a day
+            Tables 1–20 + Complete Mathematics Parts 1–3 · 10–200 minutes a day
           </p>
         </div>
 
@@ -133,7 +135,10 @@ export function DeskView({
                     aria-pressed={durationMins === mins}
                     onClick={() => onDurationChange(mins)}
                   >
-                    <ClockIcon size={18} /> {mins}m
+                    <span className="timer-pill-main">
+                      <ClockIcon size={15} /> <span className="timer-pill-mins">{mins}m</span>
+                    </span>
+                    <span className="timer-pill-cards">{targetCountFor(mins)} cards</span>
                   </button>
                 ))}
               </div>
@@ -148,8 +153,8 @@ export function DeskView({
               </button>
             </div>
             <div className="duel-foot">
-              <span className="duel-foot-pill">
-                {Math.floor((durationMins * 60) / 25)} cards
+              <span className="duel-foot-pill duel-foot-pill--count" data-testid="duration-summary">
+                {durationMins}m → {selectedCards} cards
               </span>
               <span className="duel-foot-pill">Interleaved Parts 0–3</span>
               <span className="duel-foot-pill">Ends at 100% recall</span>
@@ -169,8 +174,8 @@ export function DeskView({
               <span className="mini-stamp mini-stamp--red">MISS</span>
             </div>
             <div className="duel-burst">
-              <span>10–30</span>
-              <small>MIN / DAY</small>
+              <span>10–200</span>
+              <small>MIN / SESSION</small>
             </div>
           </div>
         </section>
@@ -178,7 +183,7 @@ export function DeskView({
         <section className="folders-section" aria-label="Topic folders">
           <div className="folders-head">
             <h2 className="folders-title">OR PICK A PAPER FOLDER</h2>
-            <span className="folders-hint">Tap a folder to start a {durationMins}-minute focused run</span>
+            <span className="folders-hint">Tap a folder, pick 10–200 minutes, and start</span>
           </div>
           <div className="folders">
             {PARTS.map((part) => {
@@ -195,9 +200,9 @@ export function DeskView({
                   type="button"
                   className={`folder folder--${part.id}`}
                   data-testid={`folder-${part.id}`}
-                  onClick={() => onStartPart(part.id)}
+                  onClick={() => onPickFolder(part.id)}
                   disabled={!ready}
-                  aria-label={`Start ${part.label} session`}
+                  aria-label={`Choose length for ${part.label} session`}
                 >
                   <span className="folder-tab" style={{ backgroundColor: colors.bg, color: colors.fg }}>
                     <FolderIcon size={30} tabColor={colors.bg} />
@@ -223,7 +228,7 @@ export function DeskView({
                     </span>
                   </span>
                   <span className="folder-play">
-                    PLAY {durationMins}m <ArrowIcon size={18} />
+                    PLAY · PICK TIME <ArrowIcon size={18} />
                   </span>
                 </button>
               );

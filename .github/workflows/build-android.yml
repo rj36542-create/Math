@@ -105,12 +105,12 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK" | head -n 8
           mkdir -p release-artifacts
-          cp "$APK" release-artifacts/PaperMath-v1.0.0-android.apk
+          cp "$APK" release-artifacts/PaperMath-v1.1.0-android.apk
           ls -la release-artifacts
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PaperMath-v1.0.0-android
-          path: release-artifacts/PaperMath-v1.0.0-android.apk
+          name: PaperMath-v1.1.0-android
+          path: release-artifacts/PaperMath-v1.1.0-android.apk
           if-no-files-found: error

@@ -12,6 +12,8 @@ export interface PlannedCard {
   isReview: boolean;
   /** ISO-8601 due time, or null for a never-seen card. */
   due: string | null;
+  /** Deck pass: 0 = first pass, 1+ = cycled repeat with fresh procedural variation. */
+  cycle: number;
 }
 
 export interface SessionPlan {
